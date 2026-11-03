@@ -73,7 +73,7 @@ window.SITE = {
   // --- Cupom de primeira compra (pop-up, assets/js/cupom.js) ---------------
   // O código é gerado pelo servidor; aqui só o que é anunciado ao cliente.
   cupomDesconto: '5%',                     // CONFERIR
-  cupomAtivo: true,                        // false desliga o pop-up no site todo
+  cupomAtivo: false,                       // false desliga o pop-up no site todo
 
   // --- Calculadoras de consumo (calculadora.html e calculadora-eventos.html)
   // false: some o que leva a elas (menu, rodapé, chamadas da home, das
