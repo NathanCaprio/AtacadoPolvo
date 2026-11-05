@@ -1376,25 +1376,28 @@ h1, h2, h3,
 
 .cart-sidebar .polvo-minimo.is-ok .polvo-minimo__barra span { background: var(--polvo-ok); }
 
-/* "Enviar pelo WhatsApp": segunda opção, abaixo do "Finalizar pedido". */
+/* "Enviar pedido pelo WhatsApp": botão principal enquanto o "Finalizar pedido" (checkout da Tray)
+   está desligado (05/11/2026). Ao religar o checkout, voltar a segunda opção: 44px, margem 10px,
+   borda var(--polvo-ok), fundo #fff, texto #198f45 e hover com fundo var(--polvo-ok). */
 .cart-sidebar .polvo-cart-wpp {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  height: 44px;
-  margin-top: 10px;
-  border: 1.5px solid var(--polvo-ok);
+  height: 48px;
+  margin-top: 4px;
+  border: 1.5px solid #198f45;
   border-radius: 999px;
-  background: #fff;
-  color: #198f45;
+  background: #198f45;
+  color: #fff;
   font-size: 1rem;
   font-weight: 600;
-  transition: background-color 0.2s, color 0.2s;
+  transition: background-color 0.2s, border-color 0.2s;
 }
 
 .cart-sidebar .polvo-cart-wpp:hover {
-  background: var(--polvo-ok);
+  background: #146f36;
+  border-color: #146f36;
   color: #fff;
 }
 
