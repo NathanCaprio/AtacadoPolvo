@@ -105,7 +105,8 @@
                     </section>
                 {% endfor %}
 
-            {% else %}
+            {# Atacado Polvo: filtro de Marcas tirado (05/11/2026, pedido do usuário). Religar: voltar para {% else %}. #}
+            {% elseif filter_type != 'brands' %}
 
                 <section class="filter-block filter-block-{{ filter_type }}">
 
