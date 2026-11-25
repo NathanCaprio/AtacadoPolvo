@@ -3,25 +3,39 @@
 Loja: `www.atacadopolvo.com.br` (desde 06/10/2026; antes `nathansilva.commercesuite.com.br`; código 1544153). Base: Tema Padrão 3.0
 v3.0.8 da Tray, **Twig**. A loja vende **com preço**. Este arquivo não entra no ZIP.
 
-## Fluxo (sempre este)
-1. Editar aqui → `npm run tema-zip` (raiz) → gera `tray-tema.zip` (fora do git).
-2. Subir na **cópia de trabalho, tema 3560443** ("Cópia tema 3521907…", não publicada; publicada é a 3564393 "Cópia tema 3560443…" desde 05/11/2026 12:16). A cópia de trabalho ficou um ZIP atrás (sem os textos do pedido pelo WhatsApp na home); como todo envio é o tema inteiro, o próximo envio já a iguala:
-   painel → Aparência da loja (`/studio-app/?platform=tray`) → link "Editar HTML"
-   da cópia (`a[href="/studio-app/themes/3560443/code"]`; abrir `/code` direto pela URL dá 404) → Ações → Enviar tema →
-   Procurar arquivo → Enviar (o botão do diálogo; escolher o arquivo não envia). Resultado sai no console (Pusher): "Upload de Zip
-   finalizado com sucesso." (~20 s).
-3. Conferir em `https://www.atacadopolvo.com.br?loja=1544153&opencode_theme=ab9ec62e-5e89-49cc-8f53-b2fff4524948` (3560443; o `e959dda5-b2fb-4127-a8b6-f4fe3b584fa8` é o da 3564393, hoje publicada). A prévia funciona também num contexto novo do Playwright (`browser.newContext()`), sem login: bom para testar carrinho sem mexer no da janela do usuário. A prévia cai ao abrir o painel (studio-app): repetir o `?loja=...&opencode_theme=` antes de conferir, senão se vê o tema publicado.
-4. Commit. **Publicar** a cópia só o usuário decide. O modo automático barra publicar por script ("Production Deploy"), mesmo com o ok. Com o ok explícito do usuário, o caminho que passou foi clicar com as ferramentas de clique: lista de temas → botão "Publicar" do card da cópia → "Publicar tema". O modal mostra o **nome** do tema, não o código.
+## Fluxo (sempre este, pelo DevOrca — desde 25/11/2026)
+Na Tray **ninguém edita o tema publicado** (nem o lojista: o editor também duplica e publica). A cada pedido: duplicar o
+tema no ar, mexer na duplicata, publicar. Quem cuida das cópias, do envio e do registro é o **DevOrca**
+(`C:\Users\User\Desktop\DevOrca`, comandos rodados de lá; ver o `CLAUDE.md` dele):
+1. `npm run tema -- duplicar polvo`: duplica o tema no ar pela API do painel e roda o `preparar`, que traz para este
+   git o que mudou fora do DevOrca (commit "Tray: mudanças feitas fora do DevOrca") e faz da duplicata a cópia de
+   trabalho. Sem sessão do painel, ele pede `npm run tema -- login polvo` (abre o admin numa janela do Edge do
+   DevOrca; o login tem reCAPTCHA, então é o usuário que entra).
+2. Editar aqui → **commit** (cada envio sai de um commit; é isso que permite voltar atrás).
+3. `npm run tema -- enviar polvo`: manda o commit para a cópia de trabalho pela API oficial (só o que difere, conferido
+   arquivo por arquivo; nunca escreve no tema publicado) e mostra o link da prévia.
+4. Conferir na prévia (`?loja=1544153&opencode_theme=<uuid da cópia>`, o link que o `enviar` e o `tema situacao polvo`
+   mostram). A prévia funciona num contexto novo do navegador, sem login: bom para testar carrinho. Ela cai ao abrir
+   o painel (studio-app): repetir o `?loja=...&opencode_theme=` antes de conferir, senão se vê o tema publicado.
+5. **Publicar só com o ok do usuário, a cada vez:** `npm run tema -- publicar polvo --agora` (confere que nada mudou no
+   caminho, publica pela API do painel, registra, roda o monitor e, se ele achar problema, volta sozinho para o tema
+   anterior). Voltar atrás: `npm run tema -- rollback polvo --agora` (publica de novo o tema que estava no ar).
 
-- Tray **recusa ZIP parcial** ("estrutura inválida"): sempre o tema inteiro.
-- Envio só substitui arquivos de mesmo nome; arquivo apagado aqui continua lá.
-- Enviar ZIP sem abrir a janela de arquivo: `page.locator('input[type=file]').last().setInputFiles(...)` e depois o botão "Enviar" do diálogo. Em 11/10/2026 o modo automático barrou isso por script ("Production Deploy", mesmo na cópia não publicada); com o ok do usuário passou com cliques: Ações → Enviar tema → Procurar arquivo → `browser_file_upload` → Enviar.
-- Na lista de temas, conferir **qual está publicado** antes de clicar em "Publicar" (o card do topo é o publicado).
-- Publicado (05/11/2026, 12:16) = 3564393. **Não é possível editar um tema que já está publicado** (o menu dele não tem "Editar HTML" e o /code responde "Tema está publicado"). É necessário **duplicar o tema publicado** (Mais opções → Duplicar tema): a cópia exibe a opção **Editar HTML**, e depois sobe o ZIP de novo nela e publica. Por isso a correção vai na
-  3560443 e só entra no ar quando o usuário publicar. O painel agora é em `www.atacadopolvo.com.br/studio-app/`
-  (no domínio antigo dá "unauthorized"). Ao publicar, as duas cópias trocam de papel: atualizar o código
-  e o `opencode_theme` acima (link "Pré-visualizar" do Editar HTML da cópia). "Genesis" (3512519) é o tema antigo. **"agrada dev" não é deste projeto — nunca mexer.**
-- Login no painel tem reCAPTCHA: o usuário entra na janela do Playwright.
+Situação em 25/11/2026 (sempre conferir com `npm run tema -- situacao polvo`, que lê da Tray):
+- **No ar: 3615425** ("Cópia tema 3564393 - 25/11/2026 19:45…", publicada em 25/11/2026 20:16; mesmo conteúdo da 3564393).
+- **Cópia de trabalho: 3615465** ("Cópia tema 3615425 - 25/11/2026 20:31…", prévia `opencode_theme=34e38f7b-7880-4d9c-b640-63f8b16ce5c8`).
+- Rollback: 3564393 (o que estava no ar antes, intacto). "Genesis" (3512519) é o tema antigo. **"agrada dev" não é deste projeto — nunca mexer.**
+
+Caminho manual (só se a API recusar algo, ex.: nome de arquivo com acento): `npm run tema -- zip polvo` no DevOrca
+(o mesmo ZIP do `npm run tema-zip` da raiz) → subir na **cópia de trabalho**, nunca na publicada: painel → Aparência
+da loja (`www.atacadopolvo.com.br/studio-app/`; no domínio antigo dá "unauthorized") → link "Editar HTML" da cópia
+(abrir `/code` direto pela URL dá 404) → Ações → Enviar tema → Procurar arquivo → Enviar (o botão do diálogo; escolher
+o arquivo não envia; "Upload de Zip finalizado com sucesso." em ~20 s) → `npm run tema -- enviado polvo`.
+
+- Tray **recusa ZIP parcial** ("estrutura inválida"): sempre o tema inteiro. ZIP só substitui arquivos de mesmo nome
+  (arquivo apagado aqui continua lá); o `enviar` pela API apaga.
+- O tema publicado não tem "Editar HTML" e a API recusa até ler ("Tema está publicado"): por isso sempre a duplicata.
+- No painel, o card do topo é o publicado; o modal de publicar mostra o **nome** do tema, não o código.
 - Pelo editor web não dá para criar/apagar arquivos em `pages/`, `layouts/`, `configs/` (pelo ZIP dá para enviar).
 
 ## Onde fica cada coisa
