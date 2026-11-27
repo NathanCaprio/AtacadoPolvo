@@ -193,4 +193,11 @@ maior; quem já está na loja é atualizado (mesma Referência), não duplica.
 - **Vínculo no Empresarius: 83 de 83** (`ferramentas/vincular-erp.js`, lotes de 17; o 1º do
   1º lote dá timeout enquanto o diálogo carrega pela primeira vez: repetir).
 - A busca da loja demora alguns minutos para achar os novos; a página do produto já abre na hora.
-- Fica para depois: foto para os 82 sem foto.
+- **Fotos (27/11/2026): 52 de 82.** Os novos não estão no espelho `produtos_erp`, então o
+  `server/fotos.js` rodou numa **cópia** do banco com eles acrescentados (`BANCO=<copia>`;
+  registro e dúvidas ficam ao lado da cópia; o registro foi anexado a `dados/fotos-busca.jsonl`).
+  `--frouxo --so <códigos>`: 48 no ar + 33 em dúvida + 1 sem; revisão visual de todas (folha servida
+  em 127.0.0.1, o Playwright não abre `file:`): 10 tiradas do ar, 14 dúvidas aprovadas → 52.
+  Enviadas **na ficha** de cada produto (`/admin/products/<id>/edit`, `input[type=file]` + Salvar,
+  `PUT /admin/api/products/<id>` 200), sem push (o link do GitHub só vale depois do push).
+  Os 30 sem foto foram acrescentados a `produtos-sem-foto-tray.csv`.
