@@ -172,3 +172,25 @@ maior; quem já está na loja é atualizado (mesma Referência), não duplica.
   (raiz, fora do git). 116 já tinham sido recusados na revisão de 02/10 e não foram
   buscados de novo; 7 não estão no espelho local do ERP (criados depois de 02/10).
   Para estes, o caminho é foto própria (tirada na loja) ou do fornecedor.
+
+## Feito em 27/11/2026: +83 (novos no ERP) — loja com 1.139
+
+- **Como achar os novos (só leitura no ERP):** Empresarius → Lojas Virtuais → Tray → Produtos.
+  A tela carrega `GET Tray/Produtos` (o que está na Tray, com o vínculo); abrir o diálogo
+  "vincular" de qualquer linha e fechar **sem salvar** carrega `GET Produtos/List?origem=M&situacao=A`
+  (ativos do ERP; o `ListMercadoriasToSelect` de outubro não aparece mais). Salvar as duas respostas
+  com `browser_network_request` (`part: response-body`, `filename`) e rodar
+  `node tray-tema/ferramentas/novos-do-erp.js <produtos-list> .playwright-mcp/mercadorias.json <tray-produtos> <saida>`.
+  A lista nova **não traz marca nem NCM** (vêm do `mercadorias.json` de 07/10, quando o produto já existia).
+- 1.126 ativos no ERP x 1.056 na Tray → **83 faltavam**: 49 criados depois de 07/10 e 34 que estavam
+  inativos em outubro. 66 com estoque. Só 1 com foto (Detergente 5L Limpol, foto local).
+- Planilha: `LIMITE_NOVOS=9999 node tray-tema/ferramentas/planilha-produtos.js . <saida>/mercadorias-conv.json <saida> <saida>/so-estes.csv`,
+  com ~25 nomes acertados à mão antes de gerar (abreviação/acento que o `nomeSite` não pega:
+  "c/ Po g" → "com Pó G", Ype → Ypê, Pa de Lixo → Pá de Lixo, Pressao → Pressão, Cx → Caixa, Wl → WL,
+  Cera Líq → Cera Líquida, Seduçao F.D. → Sedução Folha Dupla...).
+- Importação (modelo "Polvo - ERP"): **83 com sucesso, 0 erros**. A tela de importação abre pelo
+  painel (`/admin/#/appstore/admin/open-app/230`); a URL `/importapp/...` direta dá 500.
+- **Vínculo no Empresarius: 83 de 83** (`ferramentas/vincular-erp.js`, lotes de 17; o 1º do
+  1º lote dá timeout enquanto o diálogo carrega pela primeira vez: repetir).
+- A busca da loja demora alguns minutos para achar os novos; a página do produto já abre na hora.
+- Fica para depois: foto para os 82 sem foto.
