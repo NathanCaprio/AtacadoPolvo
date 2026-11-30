@@ -63,12 +63,18 @@ const pncp = {
      compra(3, 'Pelotas', 'Aquisição de gêneros alimentícios para a merenda')],
     [compra(4, 'Santa Maria', 'Aquisição de material de higiene hospitalar')]
   ],
-  dispensa: [compra(5, 'Panambi', 'Aquisição de sacos de lixo', { modalidadeNome: 'Dispensa' })],
+  dispensa: [compra(5, 'Panambi', 'Aquisição de sacos de lixo', { modalidadeNome: 'Dispensa' }),
+    // Quatro dispensas que fecham antes da de Caxias: com ela são 5 avisos,
+    // que não cabem numa mensagem só (POR_MENSAGEM = 4).
+    ...[6, 7, 8, 9].map(n => compra(n, `Cidade ${n}`, 'Aquisição de detergente',
+      { modalidadeNome: 'Dispensa', dataEncerramentoProposta: emDias(n - 4) }))],
   itens: {
     1: [item(1, 'DETERGENTE LÍQUIDO NEUTRO 500ML', 1), item(2, 'PAPEL HIGIÊNICO ROLÃO 300M', 3),
         item(3, 'ESPÉCULO NASAL INFANTIL')],
     4: [item(1, 'ESPÉCULO NASAL ADULTO'), item(2, 'CATETER NASAL')],
-    5: [item(1, 'SACO PLÁSTICO PARA LIXO 100L PRETO', 1)]
+    5: [item(1, 'SACO PLÁSTICO PARA LIXO 100L PRETO', 1)],
+    6: [item(1, 'DETERGENTE NEUTRO 5L')], 7: [item(1, 'DETERGENTE NEUTRO 5L')],
+    8: [item(1, 'DETERGENTE NEUTRO 5L')], 9: [item(1, 'DETERGENTE NEUTRO 5L')]
   }
 };
 
@@ -242,7 +248,7 @@ describe('busca no PNCP', () => {
   });
 
   test('fica só com compra de produto que vendemos', () => {
-    const nomes = primeira.licitacoes.map(l => l.municipio).sort();
+    const nomes = primeira.licitacoes.map(l => l.municipio).filter(m => !m.startsWith('Cidade ')).sort();
     assert.deepEqual(nomes, ['Caxias do Sul', 'Panambi', 'Santa Maria']);   // sem serviço nem merenda
   });
 
@@ -262,22 +268,32 @@ describe('busca no PNCP', () => {
   test('histórico da busca registra contagens e a falha dos itens', () => {
     const h = primeira.busca.historico[0];
     assert.equal(h.situacao, 'ok');
-    assert.equal(h.lidas, 5);
-    assert.equal(h.candidatas, 3);
-    assert.equal(h.novas, 3);
+    assert.equal(h.lidas, 9);
+    assert.equal(h.candidatas, 7);
+    assert.equal(h.novas, 7);
+    assert.equal(h.avisadas, 5);
     assert.match(h.mensagem, /1 compra\(s\) sem itens/);
     assert.equal(primeira.busca.whatsapp, true);
   });
 
-  test('WhatsApp: uma mensagem, só com a que tem item nosso', () => {
-    assert.equal(whats.pedidos.length, 1);
-    const p = whats.pedidos[0];
-    assert.equal(p.searchParams.get('phone'), '5551999990000');
-    assert.equal(p.searchParams.get('apikey'), 'chave123');
-    const texto = p.searchParams.get('text');
-    assert.match(texto, /Caxias do Sul/);
-    assert.match(texto, /2 de 3 itens que vendemos · 2 só ME\/EPP/);
-    assert.doesNotMatch(texto, /Santa Maria|Panambi/);
+  test('WhatsApp: todas as que têm item nosso, 4 por mensagem, a mais urgente primeiro', () => {
+    assert.equal(whats.pedidos.length, 2);
+    const [p1, p2] = whats.pedidos;
+    assert.equal(p1.searchParams.get('phone'), '5551999990000');
+    assert.equal(p1.searchParams.get('apikey'), 'chave123');
+
+    const t1 = p1.searchParams.get('text');
+    assert.match(t1, /^\*Licitações novas no RS\* \(5\) · parte 1\/2/);
+    assert.deepEqual(t1.match(/Cidade \d/g), ['Cidade 6', 'Cidade 7', 'Cidade 8', 'Cidade 9']);
+    assert.match(t1, /\(em 2 dias\)/);              // Cidade 6: emDias(6 - 4)
+
+    const t2 = p2.searchParams.get('text');
+    assert.match(t2, /parte 2\/2/);
+    assert.match(t2, /Caxias do Sul/);
+    assert.match(t2, /2 de 3 itens que vendemos · 2 só ME\/EPP/);
+    assert.match(t2, /\(em 10 dias\)/);
+    assert.match(t2, /Disputa: https:\/\/disputa\.exemplo\.gov\.br\/edital\/1/);
+    assert.doesNotMatch(t1 + t2, /Santa Maria|Panambi|painel/);
   });
 
   test('itens de uma compra; 404 para id que não existe', async () => {
@@ -318,10 +334,11 @@ describe('busca no PNCP', () => {
     assert.equal(panambi.total_itens, 1);
     assert.equal(panambi.itens_nossos, 1);
 
-    assert.equal(whats.pedidos.length, 2);
-    const texto = whats.pedidos[1].searchParams.get('text');
+    assert.equal(whats.pedidos.length, 3);
+    const texto = whats.pedidos[2].searchParams.get('text');
+    assert.match(texto, /^\*Licitações novas no RS\* \(1\)\n/);   // sem "parte"
     assert.match(texto, /Panambi/);
-    assert.doesNotMatch(texto, /Caxias do Sul|Santa Maria/);
+    assert.doesNotMatch(texto, /Caxias do Sul|Santa Maria|Cidade/);
   });
 
   test('o PNCP só recebe GET', () => {

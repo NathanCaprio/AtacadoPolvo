@@ -375,38 +375,56 @@ const reais = v => v == null ? null
   : 'R$ ' + Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 0 });
 const dataCurta = iso => iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)} ${iso.slice(11, 16)}` : '?';
 
-function textoDoAviso(lista, sobra) {
+// "(hoje)", "(amanhã)", "(em 5 dias)" pelo dia do calendário em Brasília.
+function quando(iso) {
+  const dias = Math.round((Date.parse(iso.slice(0, 10)) - Date.parse(agoraBrasilia().slice(0, 10))) / 864e5);
+  return dias <= 0 ? 'hoje' : dias === 1 ? 'amanhã' : `em ${dias} dias`;
+}
+
+function textoDoAviso(lista, parte, partes, total) {
   const blocos = lista.map(l => [
     `*${l.municipio}* · ${l.modalidade}`,
     l.objeto.length > 140 ? l.objeto.slice(0, 137) + '...' : l.objeto,
     `${l.itens_nossos} de ${l.total_itens} itens que vendemos` +
       (l.itens_me_epp ? ` · ${l.itens_me_epp} só ME/EPP` : ''),
-    `Propostas até ${dataCurta(l.encerramento)}` +
+    `Propostas até ${dataCurta(l.encerramento)} (${quando(l.encerramento)})` +
       (l.valor_estimado ? ` · estimado ${reais(l.valor_estimado)}` : ''),
-    l.link_pncp
-  ].join('\n'));
-  return `*Licitações novas no ${UF}* (${lista.length + sobra})\n\n` + blocos.join('\n\n') +
-    (sobra ? `\n\n+${sobra} no painel (aba Licitações)` : '');
+    `Edital: ${l.link_pncp}`,
+    l.link_origem ? `Disputa: ${l.link_origem}` : ''
+  ].filter(Boolean).join('\n'));
+  return `*Licitações novas no ${UF}* (${total})` + (partes > 1 ? ` · parte ${parte}/${partes}` : '') +
+    '\n\n' + blocos.join('\n\n');
 }
 
-/** Manda as novas com item nosso que ainda estão abertas. Devolve quantas. */
+/* Manda TODAS as novas com item nosso que ainda estão abertas (o WhatsApp é o
+   único lugar onde a equipe vê a lista), em mensagens de POR_MENSAGEM — o
+   texto vai na URL do CallMeBot e tem que ser curto. A mais urgente primeiro.
+   Mensagem que falha para todos os números para aqui: o resto vai na próxima
+   rodada. Devolve quantas foram avisadas.                                 */
+const POR_MENSAGEM = 4;
+
 async function avisarNovas() {
   if (!destinos().length) return 0;
   const pendentes = db.prepare(`
     SELECT id, municipio, modalidade, objeto, total_itens, itens_nossos, itens_me_epp,
-           encerramento, valor_estimado, link_pncp
+           encerramento, valor_estimado, link_pncp, link_origem
       FROM licitacoes
      WHERE avisada = 0 AND itens_nossos > 0 AND encerramento > ? AND situacao = 'nova'
-     ORDER BY itens_me_epp > 0 DESC, encerramento
+     ORDER BY encerramento
   `).all(agoraBrasilia());
   if (!pendentes.length) return 0;
 
-  const MAX = 6;   // a mensagem vai na URL do CallMeBot: tem que ser curta
-  const lista = pendentes.slice(0, MAX);
-  if (!await mandarWhats(textoDoAviso(lista, pendentes.length - lista.length))) return 0;
   const marcar = db.prepare('UPDATE licitacoes SET avisada = 1 WHERE id = ?');
-  for (const l of pendentes) marcar.run(l.id);    // as que sobraram ficam no "+N no painel"
-  return pendentes.length;
+  const partes = Math.ceil(pendentes.length / POR_MENSAGEM);
+  let avisadas = 0;
+  for (let p = 0; p < partes; p++) {
+    const lista = pendentes.slice(p * POR_MENSAGEM, (p + 1) * POR_MENSAGEM);
+    if (p) await esperar(PAUSA_MS * 6);           // o CallMeBot não gosta de rajada
+    if (!await mandarWhats(textoDoAviso(lista, p + 1, partes, pendentes.length))) break;
+    for (const l of lista) marcar.run(l.id);
+    avisadas += lista.length;
+  }
+  return avisadas;
 }
 
 /* ---- Agenda e painel ------------------------------------------------------- */

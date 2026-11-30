@@ -584,9 +584,10 @@ analisando, vamos participar, descartada, ganhamos, perdemos).
 - **WhatsApp:** pelo [CallMeBot](https://www.callmebot.com/blog/free-api-whatsapp-messages/)
   (grátis). Cada número manda uma vez "I allow callmebot to send me
   messages" para o contato do CallMeBot, recebe a chave e entra no `.env`
-  como `LICITACOES_WHATS=5551999990000:chave` (vírgula entre vários). Só
-  chegam as novas com item nosso, uma vez cada. Sem isso, o botão "Resumo no
-  WhatsApp" do painel abre o WhatsApp com o texto pronto.
+  como `LICITACOES_WHATS=5551999990000:chave` (vírgula entre vários). É o
+  canal principal (a equipe trabalha na Tray, não no painel): chegam **todas**
+  as novas com item nosso, uma vez cada, 4 por mensagem, a que fecha antes
+  primeiro, com link do edital e da disputa.
 - **Ajustar o filtro:** listas `TIPOS`, `PALAVRAS_OBJETO` e `IGNORAR_OBJETO`
   no topo de `server/licitacoes.js` (testes em `server/licitacoes.test.js`).
 
