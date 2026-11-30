@@ -46,7 +46,13 @@
       </div>
       <button type="button" class="polvo-seta polvo-seta--next" aria-label="Próximas avaliações"><span class="icon icon-arrow-next" aria-hidden="true"></span></button>
     </div>
-    <p class="polvo-avals__contador" aria-live="polite"></p>
+    <div class="polvo-avals__rodape">
+      <p class="polvo-avals__contador" aria-live="off"></p>
+      <button type="button" class="polvo-avals__pausa" aria-label="Pausar carrossel" hidden>
+        <svg class="polvo-avals__icone-pausa" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>
+        <svg class="polvo-avals__icone-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+      </button>
+    </div>
   </div>
 </section>
 <script>
@@ -59,6 +65,7 @@
   var contador = caixa.parentNode.querySelector('.polvo-avals__contador');
   var cards = trilho.children;
   var suave = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var mexeu = 0; // última vez que a pessoa mexeu no carrossel (o autoplay espera)
   if (!cards.length) return;
 
   function passo() { return cards.length > 1 ? (cards[1].offsetLeft - cards[0].offsetLeft) : trilho.clientWidth; }
@@ -68,8 +75,8 @@
   function andar(sentido) {
     trilho.scrollBy({ left: sentido * porTela() * passo(), behavior: suave ? 'smooth' : 'auto' });
   }
-  ant.addEventListener('click', function () { andar(-1); });
-  prox.addEventListener('click', function () { andar(1); });
+  ant.addEventListener('click', function () { mexeu = Date.now(); andar(-1); });
+  prox.addEventListener('click', function () { mexeu = Date.now(); andar(1); });
 
   var agendado = false;
   function atualizar() {
@@ -113,6 +120,42 @@
   trilho.addEventListener('scroll', agendar, { passive: true });
   window.addEventListener('resize', agendar);
   atualizar();
+
+  // Autoplay: anda um cartão a cada 5 s e, no fim, volta ao primeiro. Fica parado com o mouse em
+  // cima, com foco de teclado dentro, aba escondida ou seção fora da tela; depois de mexer (seta,
+  // dedo, roda, teclado) espera 8 s. Botão de pausa (WCAG 2.2.2). Com "reduzir movimento" não gira.
+  if (!suave || cards.length < 2) return;
+  var INTERVALO = 5000, ESPERA = 8000;
+  var pausa = caixa.parentNode.querySelector('.polvo-avals__pausa');
+  var pausado = false, emCima = false, visivel = !('IntersectionObserver' in window);
+  function focoTeclado() {
+    var el = document.activeElement;
+    if (!el || !caixa.contains(el)) return false;
+    try { return el.matches(':focus-visible'); } catch (e) { return true; }
+  }
+  function girar() {
+    if (pausado || emCima || !visivel || document.hidden || arraste || focoTeclado()) return;
+    if (Date.now() - mexeu < ESPERA) return;
+    var fim = trilho.scrollWidth - trilho.clientWidth - 2;
+    if (trilho.scrollLeft >= fim) trilho.scrollTo({ left: 0, behavior: 'smooth' });
+    else trilho.scrollBy({ left: passo(), behavior: 'smooth' });
+  }
+  setInterval(girar, INTERVALO);
+  ['pointerdown', 'wheel', 'touchstart', 'keydown'].forEach(function (ev) {
+    trilho.addEventListener(ev, function () { mexeu = Date.now(); }, { passive: true });
+  });
+  caixa.addEventListener('pointerenter', function (e) { if (e.pointerType === 'mouse') emCima = true; });
+  caixa.addEventListener('pointerleave', function () { emCima = false; });
+  if (!visivel) {
+    new IntersectionObserver(function (es) { visivel = es[0].isIntersecting; }, { threshold: 0.3 }).observe(caixa);
+  }
+  pausa.hidden = false;
+  pausa.addEventListener('click', function () {
+    pausado = !pausado;
+    pausa.classList.toggle('is-pausado', pausado);
+    pausa.setAttribute('aria-label', pausado ? 'Continuar carrossel' : 'Pausar carrossel');
+    contador.setAttribute('aria-live', pausado ? 'polite' : 'off');
+  });
 })();
 </script>
 {% endif %}

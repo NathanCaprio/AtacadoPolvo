@@ -1367,6 +1367,39 @@
 
 .polvo-avals__contador { margin: 14px 0 0; color: var(--polvo-ink-3); font-size: 0.875rem; text-align: center; }
 
+/* Contador + botão de pausa do autoplay (script em snippets/polvo-reviews.html). */
+.polvo-avals__rodape { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 14px; }
+
+.polvo-avals__rodape .polvo-avals__contador { margin: 0; }
+
+.polvo-avals__pausa {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--polvo-line);
+  border-radius: 50%;
+  background: #fff;
+  color: var(--polvo-brand);
+  cursor: pointer;
+  transition: background-color .2s, border-color .2s, color .2s;
+}
+
+.polvo-avals__pausa[hidden] { display: none; }
+
+.polvo-avals__pausa svg { width: 14px; height: 14px; fill: currentColor; }
+
+.polvo-avals__pausa:hover { background: var(--polvo-brand); border-color: var(--polvo-brand); color: #fff; }
+
+.polvo-avals__pausa:focus-visible { outline: 2px solid var(--polvo-brand); outline-offset: 2px; }
+
+.polvo-avals__icone-play,
+.polvo-avals__pausa.is-pausado .polvo-avals__icone-pausa { display: none; }
+
+.polvo-avals__pausa.is-pausado .polvo-avals__icone-play { display: block; }
+
 @media (max-width: 991px) {
   .polvo-depos.polvo-depos--trilho { max-width: none; margin: 0; }
   .polvo-depos--trilho > .polvo-depo { flex-basis: calc((100% - 20px) / 2); }
