@@ -318,7 +318,10 @@ describe('busca no PNCP', () => {
     const t2 = p2.searchParams.get('text');
     assert.match(t2, /^\*Licitações novas no RS\* \(5\) · 2\/2\n/);
     assert.deepEqual(t2.match(/Cidade \d|Caxias do Sul/g), ['Cidade 9', 'Caxias do Sul']);
-    assert.match(t2, /2 de 3 itens nossos · 2 só ME\/EPP/);
+    // (R$ 110) = só os 2 itens nossos: 10 un x R$ 5,50 cada.
+    assert.match(t2, /2 de 3 itens nossos \(R\$ 110\) · 2 só ME\/EPP/);
+    assert.match(t2, /edital R\$ 12 mil/);
+    assert.match(t2, /\*Caxias do Sul\* \(~130 km\) · Pregão/);
     assert.match(t2, /\(em 10 dias\)/);
     assert.match(t2, /https:\/\/pncp\.gov\.br\/app\/editais\/88000000000100\/2026\/1/);
     assert.doesNotMatch(t1 + t2, /Santa Maria|Panambi|painel|disputa\.exemplo/);
@@ -405,6 +408,51 @@ describe('busca no PNCP', () => {
     assert.equal(whats.pedidos.length, antes + 2);
   });
 
+  test('aviso: pula compra com quase nada nosso e junta o processo publicado duas vezes', async () => {
+    // 1 item nosso em 10: abaixo de 5 itens e de 25% -> não avisa.
+    pncp.dispensa.push(compra(11, 'Cidade Pouca', 'Aquisição de material de limpeza e ferramentas',
+      { modalidadeNome: 'Dispensa' }));
+    pncp.itens[11] = [item(1, 'DETERGENTE NEUTRO 5L'),
+      ...Array.from({ length: 9 }, (_, n) => item(n + 2, `CHAVE DE FENDA ${n}`))];
+    // O mesmo processo com dois números de controle; uma cópia com o prefixo
+    // do Portal de Compras Públicas (como o de Pontão no PNCP de verdade).
+    for (const [n, prefixo] of [[12, ''], [13, '[Portal de Compras Públicas] - ']]) {
+      pncp.dispensa.push(compra(n, 'Cidade Dupla', prefixo + 'Aquisição de água sanitária',
+        { modalidadeNome: 'Dispensa' }));
+      pncp.itens[n] = [item(1, 'ÁGUA SANITÁRIA 5L')];
+    }
+    tray.produtos.push({ Product: { id: '99', name: 'Água Sanitária 5L Clean Vale' } });
+    const antes = whats.pedidos.length;
+
+    const depois = await buscar(admin);
+    assert.equal(whats.pedidos.length, antes + 1);
+    const texto = whats.pedidos.at(-1).searchParams.get('text');
+    assert.equal(texto.match(/Cidade Dupla/g).length, 1);
+    assert.match(texto, /^\*Licitações novas no RS\* \(1\)\n/);
+    assert.doesNotMatch(texto, /Cidade Pouca/);
+    // As duas cópias ficam marcadas; a pouco relevante continua esperando.
+    assert.deepEqual(depois.licitacoes.filter(l => l.municipio === 'Cidade Dupla').map(l => l.avisada), [1, 1]);
+    assert.equal(porMunicipio(depois, 'Cidade Pouca').avisada, 0);
+    assert.equal(porMunicipio(depois, 'Cidade Pouca').itens_nossos, 1);
+  });
+
+  test('busca que falha avisa no WhatsApp (npm run licitacoes)', async () => {
+    const antes = whats.pedidos.length;
+    const bancoFalha = path.join(os.tmpdir(), `polvo-lic-falha-${process.pid}-${Date.now()}.db`);
+    const saida = await new Promise(ok => {
+      const p = spawn(process.execPath, ['--no-warnings', path.join(__dirname, 'licitacoes.js')], {
+        env: { ...process.env, BANCO: bancoFalha, PNCP_URL: 'http://127.0.0.1:1/api', LICITACOES_PAUSA_MS: '0',
+               LICITACOES_WHATS: '5551999990000:chave123',
+               LICITACOES_WHATS_URL: `http://127.0.0.1:${whatsFalso.address().port}/whatsapp.php` }
+      });
+      p.on('exit', codigo => ok(codigo));
+    });
+    for (const sufixo of ['', '-wal', '-shm']) { try { fs.unlinkSync(bancoFalha + sufixo); } catch { /* ok */ } }
+    assert.equal(saida, 1);
+    assert.equal(whats.pedidos.length, antes + 1);
+    assert.match(whats.pedidos.at(-1).searchParams.get('text'), /busca de hoje falhou \(PNCP fora do ar/);
+  });
+
   test('o PNCP só recebe GET', () => {
     assert.ok(pncp.chamadas.length > 0);
     assert.deepEqual([...new Set(pncp.chamadas.map(([m]) => m))], ['GET']);
@@ -450,7 +498,15 @@ describe('comparação com o catálogo da Tray', () => {
 describe('vocabulário', () => {
   // Carrega o módulo num banco próprio, sem encostar no do servidor.
   process.env.BANCO = path.join(os.tmpdir(), `polvo-lic-voc-${process.pid}-${Date.now()}.db`);
-  const { objetoInteressa, itemNosso } = require('./licitacoes');
+  const { objetoInteressa, itemNosso, distanciaKm } = require('./licitacoes');
+
+  test('distância de Porto Alegre pelo nome do município (com acento e apóstrofo)', () => {
+    assert.equal(distanciaKm('Porto Alegre'), 0);
+    assert.equal(distanciaKm('Caxias do Sul'), 130);
+    assert.ok(distanciaKm('Quaraí') > 500);
+    assert.ok(distanciaKm("Sant'Ana do Livramento") > 400);
+    assert.equal(distanciaKm('Cidade Inventada'), null);
+  });
   after(() => {
     for (const sufixo of ['', '-wal', '-shm']) {
       try { fs.unlinkSync(process.env.BANCO + sufixo); } catch { /* aberto neste processo */ }

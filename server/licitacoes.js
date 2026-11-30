@@ -244,13 +244,27 @@ async function itensDa(c, classificar) {
    pedir nada ao PNCP. Uma que passa a ter item nosso e ainda não foi avisada
    entra no próximo aviso.                                                 */
 function reclassificar(classificar) {
+  // Filtro de objeto mudou (IGNORAR_OBJETO novo): a que já estava gravada e
+  // agora não passa sai da lista como descartada, se ninguém mexeu nela.
+  for (const l of db.prepare(`SELECT id, objeto FROM licitacoes WHERE situacao = 'nova' AND encerramento > ?`)
+    .all(agoraBrasilia())) {
+    if (!objetoInteressa(l.objeto)) db.prepare(`UPDATE licitacoes SET situacao = 'descartada' WHERE id = ?`).run(l.id);
+  }
   const abertas = db.prepare(`SELECT id, itens FROM licitacoes WHERE itens IS NOT NULL AND encerramento > ?`)
     .all(agoraBrasilia());
-  const salvar = db.prepare('UPDATE licitacoes SET itens = ?, itens_nossos = ? WHERE id = ?');
+  const salvar = db.prepare('UPDATE licitacoes SET itens = ?, itens_nossos = ?, valor_nosso = ? WHERE id = ?');
   for (const l of abertas) {
     const itens = JSON.parse(l.itens).map(i => ({ ...i, ...classificar(i.descricao) }));
-    salvar.run(JSON.stringify(itens), itens.filter(i => i.nosso).length, l.id);
+    salvar.run(JSON.stringify(itens), itens.filter(i => i.nosso).length, valorNosso(itens), l.id);
   }
+}
+
+/* Quanto dá para faturar: soma quantidade x preço estimado dos itens nossos.
+   null quando nenhum item nosso tem os dois (orçamento sigiloso, chamada
+   pública sem quantidade).                                                */
+function valorNosso(itens) {
+  const comPreco = itens.filter(i => i.nosso && Number(i.valor) > 0 && Number(i.quantidade) > 0);
+  return comPreco.length ? Math.round(comPreco.reduce((s, i) => s + i.valor * i.quantidade, 0)) : null;
 }
 
 /* ---- Rodada ---------------------------------------------------------------- */
@@ -422,16 +436,57 @@ function quando(iso) {
   return dias <= 0 ? 'hoje' : dias === 1 ? 'amanhã' : `em ${dias} dias`;
 }
 
+/* Distância aproximada de estrada a partir da loja (Porto Alegre): linha reta
+   entre as coordenadas do município (server/municipios-rs.json, base pública
+   do IBGE via kelvins/municipios-brasileiros) x 1,3, o fator típico de
+   estrada no RS — Caxias dá ~125 km (são 127). null se o nome não bater.  */
+const MUNICIPIOS = require('./municipios-rs.json');
+const ORIGEM = MUNICIPIOS[normalizar(process.env.LICITACOES_ORIGEM || 'Porto Alegre')];
+function distanciaKm(municipio) {
+  const destino = MUNICIPIOS[normalizar(municipio)];
+  if (!destino || !ORIGEM) return null;
+  const rad = g => g * Math.PI / 180;
+  const [la1, lo1] = ORIGEM.map(rad), [la2, lo2] = destino.map(rad);
+  const a = Math.sin((la2 - la1) / 2) ** 2 + Math.cos(la1) * Math.cos(la2) * Math.sin((lo2 - lo1) / 2) ** 2;
+  return Math.round(2 * 6371 * Math.asin(Math.sqrt(a)) * 1.3 / 10) * 10;
+}
+const distanciaTexto = m => { const d = distanciaKm(m); return d == null ? '' : d <= 40 ? ' (região)' : ` (~${d} km)`; };
+
+// "R$ 9.500", "R$ 380 mil", "R$ 2,4 mi": curto para caber na mensagem.
+function reaisCurto(v) {
+  if (v == null) return null;
+  if (v >= 1e6) return `R$ ${(v / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mi`;
+  if (v >= 1e4) return `R$ ${Math.round(v / 1e3)} mil`;
+  return reais(v);
+}
+
 /* Um bloco por licitação. Sem o link da disputa (a página do edital no PNCP
-   aponta para ele): cada caractere conta para caber mais por mensagem.   */
+   aponta para ele): cada caractere conta para caber mais por mensagem.
+   "(R$ 380 mil)" é o valor só dos itens nossos; o do edital inteiro vem
+   depois, como referência.                                               */
 const blocoDoAviso = l => [
-  `*${l.municipio}* · ${l.modalidade}`,
+  `*${l.municipio}*${distanciaTexto(l.municipio)} · ${l.modalidade}`,
   l.objeto.length > 110 ? l.objeto.slice(0, 107) + '...' : l.objeto,
-  `${l.itens_nossos} de ${l.total_itens} itens nossos` + (l.itens_me_epp ? ` · ${l.itens_me_epp} só ME/EPP` : ''),
+  `${l.itens_nossos} de ${l.total_itens} itens nossos` +
+    (l.valor_nosso ? ` (${reaisCurto(l.valor_nosso)})` : '') +
+    (l.itens_me_epp ? ` · ${l.itens_me_epp} só ME/EPP` : ''),
   `Até ${dataCurta(l.encerramento)} (${quando(l.encerramento)})` +
-    (l.valor_estimado ? ` · ${reais(l.valor_estimado)}` : ''),
+    (l.valor_estimado ? ` · edital ${reaisCurto(l.valor_estimado)}` : ''),
   l.link_pncp
 ].join('\n');
+
+/* Vale avisar? Compra grande com 1 item nosso em 60 é ruído: precisa de
+   pelo menos MIN_ITENS itens nossos ou MIN_PARTE dos itens. A que não passa
+   fica no banco (e conta de novo se o catálogo crescer).                 */
+const MIN_ITENS = Number(process.env.LICITACOES_MIN_ITENS || 5);
+const MIN_PARTE = Number(process.env.LICITACOES_MIN_PARTE || 0.25);
+const relevante = l => l.itens_nossos >= MIN_ITENS || l.itens_nossos / (l.total_itens || 1) >= MIN_PARTE;
+
+/* O mesmo processo às vezes sai duas vezes no PNCP (dois números de
+   controle): mesmo órgão, mesmo objeto, mesmo prazo = um aviso só.      */
+// Uma das cópias costuma vir com "[Portal de Compras Públicas] - " na frente.
+const chaveDuplicada = l => [l.id_pncp.split('-')[0],
+  normalizar(l.objeto).replace(/^portal de compras publicas /, '').slice(0, 150), l.encerramento].join('|');
 
 const cabecalho = (total, parte, partes) =>
   `*Licitações novas no ${UF}* (${total})` + (partes > 1 ? ` · ${parte}/${partes}` : '');
@@ -446,13 +501,22 @@ const MAX_MENSAGEM = Number(process.env.LICITACOES_WHATS_MAX || 2000);
 
 async function avisarNovas() {
   if (!destinos().length) return 0;
-  const pendentes = db.prepare(`
-    SELECT id, municipio, modalidade, objeto, total_itens, itens_nossos, itens_me_epp,
-           encerramento, valor_estimado, link_pncp, link_origem
+  const todas = db.prepare(`
+    SELECT id, id_pncp, municipio, modalidade, objeto, total_itens, itens_nossos, itens_me_epp,
+           valor_nosso, encerramento, valor_estimado, link_pncp, link_origem
       FROM licitacoes
      WHERE avisada = 0 AND itens_nossos > 0 AND encerramento > ? AND situacao = 'nova'
-     ORDER BY encerramento
-  `).all(agoraBrasilia());
+     ORDER BY encerramento, id
+  `).all(agoraBrasilia()).filter(relevante);
+
+  // Duplicadas viram uma só; os ids de todas são marcados juntos.
+  const porChave = new Map();
+  for (const l of todas) {
+    const k = chaveDuplicada(l);
+    if (porChave.has(k)) porChave.get(k).ids.push(l.id);
+    else porChave.set(k, { ...l, ids: [l.id] });
+  }
+  const pendentes = [...porChave.values()];
   if (!pendentes.length) return 0;
 
   const grupos = [];
@@ -464,7 +528,7 @@ async function avisarNovas() {
       grupos.push(atual);
     }
     atual.blocos.push(bloco);
-    atual.ids.push(l.id);
+    atual.ids.push(...l.ids);
     atual.tamanho += bloco.length + 2;
   }
 
@@ -478,6 +542,13 @@ async function avisarNovas() {
     avisadas += g.ids.length;
   }
   return avisadas;
+}
+
+/* A busca roda sozinha às 8h: se der erro (PNCP fora, sem internet), a equipe
+   fica sabendo pelo mesmo WhatsApp — senão o silêncio parece "nada novo". */
+function avisarFalha(e) {
+  return mandarWhats(`*Robô de licitações:* a busca de hoje falhou (${String(e.message).slice(0, 150)}). ` +
+    'Ele tenta de novo na próxima; se repetir, confira a internet do PC.').catch(() => false);
 }
 
 /* ---- Agenda e painel ------------------------------------------------------- */
@@ -495,7 +566,7 @@ function agendar(log = console.log) {
     if (!passou || emAndamento) return;
     buscar().then(
       r => log(`[licitacoes] ${r.lidas} compras lidas, ${r.candidatas} de limpeza, ${r.novas} novas, ${r.avisadas} no WhatsApp (${r.segundos}s)`),
-      e => log(`[licitacoes] busca falhou: ${e.message}`)
+      e => { log(`[licitacoes] busca falhou: ${e.message}`); avisarFalha(e); }
     );
   };
   setTimeout(conferir, 60 * 1000).unref();          // depois do boot, sem pesar nele
@@ -520,7 +591,7 @@ function listar() {
   return db.prepare(`
     SELECT id, id_pncp, orgao, unidade, municipio, modalidade, numero, objeto, valor_estimado,
            srp, abertura, encerramento, link_pncp, link_origem, total_itens, itens_nossos,
-           itens_me_epp, situacao, avisada, achada_em
+           itens_me_epp, valor_nosso, situacao, avisada, achada_em
       FROM licitacoes WHERE encerramento >= ? OR situacao IN ('participar', 'ganha')
      ORDER BY encerramento LIMIT 1000
   `).all(corte).map(l => ({ ...l, aberta: l.encerramento > agoraBrasilia() }));
@@ -543,7 +614,7 @@ function mudarSituacao(id, situacao) {
 
 module.exports = {
   buscar, agendar, situacao, listar, itens, mudarSituacao, mandarWhats,
-  objetoInteressa, itemNosso, normalizar, SITUACOES
+  objetoInteressa, itemNosso, normalizar, distanciaKm, SITUACOES
 };
 
 /* ---- Terminal --------------------------------------------------------------- */
@@ -557,15 +628,24 @@ async function principal() {
     return;
   }
   console.log(`Buscando compras públicas abertas no ${UF} (PNCP)...`);
-  const r = await buscar({ avisar: !args.includes('--sem-aviso') });
+  const avisar = !args.includes('--sem-aviso');
+  let r;
+  try {
+    r = await buscar({ avisar });
+  } catch (e) {
+    if (avisar) await avisarFalha(e);
+    throw e;
+  }
   console.log(`${r.lidas} compras abertas lidas, ${r.candidatas} de limpeza, ${r.novas} novas, ${r.produtos} produtos da loja comparados, ` +
     `${r.avisadas} mandadas no WhatsApp (${r.segundos}s).`);
-  const abertas = listar().filter(l => l.aberta && l.itens_nossos > 0 && l.situacao === 'nova');
-  for (const l of abertas.slice(0, 15)) {
-    console.log(`- ${l.municipio} | até ${dataCurta(l.encerramento)} | ${l.itens_nossos}/${l.total_itens} itens nossos` +
-      `${l.itens_me_epp ? `, ${l.itens_me_epp} ME/EPP` : ''} | ${l.objeto.slice(0, 80)}`);
+  // A lista inteira das que valem a pena (as mesmas regras do aviso).
+  const abertas = listar().filter(l => l.aberta && l.itens_nossos > 0 && l.situacao === 'nova' && relevante(l));
+  console.log(`\n${abertas.length} abertas que valem a pena:`);
+  for (const l of abertas) {
+    console.log(`- ${dataCurta(l.encerramento)} | ${l.municipio}${distanciaTexto(l.municipio)} | ${l.itens_nossos}/${l.total_itens} nossos` +
+      (l.valor_nosso ? ` (${reaisCurto(l.valor_nosso)})` : '') +
+      (l.itens_me_epp ? `, ${l.itens_me_epp} ME/EPP` : '') + ` | ${l.objeto.slice(0, 70)}`);
   }
-  if (abertas.length > 15) console.log(`  ... e mais ${abertas.length - 15} no painel.`);
 }
 
 if (require.main === module) {

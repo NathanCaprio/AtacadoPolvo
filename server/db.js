@@ -216,6 +216,7 @@ db.exec(`
     total_itens     INTEGER,
     itens_nossos    INTEGER,                  -- itens que vendemos (TIPOS)
     itens_me_epp    INTEGER,                  -- exclusivos ou cota reservada ME/EPP
+    valor_nosso     REAL,                     -- soma qtd x preço estimado dos itens nossos
     atualizado_pncp TEXT NOT NULL DEFAULT '', -- versão do PNCP; vazio = reler itens
     situacao        TEXT NOT NULL DEFAULT 'nova'
                     CHECK (situacao IN ('nova','analisando','participar','descartada','ganha','perdida')),
@@ -307,6 +308,12 @@ function migrar() {
   // esconder: o arquivo fica, o site volta para a ilustração.
   if (!colunas('produtos_site').includes('foto_oculta')) {
     db.exec('ALTER TABLE produtos_site ADD COLUMN foto_oculta INTEGER NOT NULL DEFAULT 0');
+  }
+
+  // Licitações: soma de quantidade x preço estimado só dos itens que a loja
+  // vende — o que dá para faturar, não o valor do edital inteiro.
+  if (!colunas('licitacoes').includes('valor_nosso')) {
+    db.exec('ALTER TABLE licitacoes ADD COLUMN valor_nosso REAL');
   }
 }
 

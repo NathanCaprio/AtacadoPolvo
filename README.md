@@ -585,9 +585,15 @@ analisando, vamos participar, descartada, ganhamos, perdemos).
   (grátis). Cada número manda uma vez "I allow callmebot to send me
   messages" para o contato do CallMeBot, recebe a chave e entra no `.env`
   como `LICITACOES_WHATS=5551999990000:chave` (vírgula entre vários). É o
-  canal principal (a equipe trabalha na Tray, não no painel): chegam **todas**
-  as novas com item nosso, uma vez cada, 4 por mensagem, a que fecha antes
-  primeiro, com link do edital e da disputa.
+  canal principal (a equipe trabalha na Tray, não no painel): chegam as novas
+  que valem a pena, uma vez cada, várias por mensagem (até ~2.000
+  caracteres; o plano grátis entrega na hora só 16 mensagens a cada 4 h), a
+  que fecha antes primeiro. Cada uma traz distância de Porto Alegre
+  (estimada, `server/municipios-rs.json`), itens nossos com o valor só deles
+  (quantidade x preço estimado), itens só ME/EPP, prazo e link do edital.
+  "Vale a pena" = 5 itens nossos ou 25% dos itens (`LICITACOES_MIN_ITENS`,
+  `LICITACOES_MIN_PARTE`); o mesmo processo publicado duas vezes vai uma vez
+  só. Se a busca das 8h falhar, chega um aviso de falha no mesmo WhatsApp.
 - **"Item nosso" = está na loja da Tray.** A cada busca o robô baixa o
   catálogo pela API pública da vitrine (`/web_api/products`, ~1.100
   produtos) e compara cada item do edital com os nomes (`server/catalogo-tray.js`:
