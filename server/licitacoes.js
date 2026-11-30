@@ -339,6 +339,7 @@ async function rodar(avisar) {
       resultados = await coletarResultados(classificar);
       if (avisar) resumidas = await resumirResultados();
       if (avisar) await avisarCertidoes();
+      if (avisar) await avisarVaga();
     } catch (e) {
       erroResultados = `resultados: ${e.message}`;
     }
@@ -758,6 +759,48 @@ async function avisarCertidoes() {
   return texto ? mandarWhats(texto) : false;
 }
 
+/* ---- Vaga no CallMeBot ------------------------------------------------------
+   Quando o CallMeBot lota, a página de ativação esconde o número do robô
+   ("+34********", "The bot is currently full") e quem tenta ativar não
+   recebe a chave. LICITACOES_ESPERA_VAGA lista quem está esperando
+   (51996921995, vírgula entre vários). Enquanto algum deles não estiver no
+   LICITACOES_WHATS, a rodada olha a página e, se o número aparecer, avisa
+   todo dia até a chave nova entrar no .env. Sem estado; falha é silenciosa. */
+const URL_CALLMEBOT = process.env.LICITACOES_CALLMEBOT_PAGINA ||
+  'https://www.callmebot.com/blog/free-api-whatsapp-messages/';
+
+const fimDoFone = s => String(s).replace(/\D/g, '').slice(-8);   // ignora 55, DDD e o 9 extra
+
+function esperandoVaga() {
+  const ativos = new Set(destinos().map(d => fimDoFone(d.fone)));
+  return String(process.env.LICITACOES_ESPERA_VAGA || '').split(',').map(s => s.trim())
+    .filter(s => s.replace(/\D/g, '').length >= 8 && !ativos.has(fimDoFone(s)));
+}
+
+/* Número do robô se a página mostrar um inteiro; null se lotado/ilegível. */
+function numeroDoBot(html) {
+  const texto = String(html).replace(/<[^>]+>/g, ' ').replace(/&nbsp;|&#160;/g, ' ');
+  if (/currently full/i.test(texto)) return null;
+  const m = texto.match(/\+\s?34[\d\s-]{9,13}\d/);
+  return m ? m[0].replace(/\s+/g, ' ').trim() : null;
+}
+
+async function avisarVaga() {
+  const esperando = esperandoVaga();
+  if (!esperando.length) return false;
+  try {
+    const r = await fetch(URL_CALLMEBOT, { signal: AbortSignal.timeout(30 * 1000) });
+    const numero = r.ok ? numeroDoBot(await r.text()) : null;
+    if (!numero) return false;
+    return mandarWhats(`*Abriu vaga no CallMeBot!* Salve o contato ${numero} e mande ` +
+      `"I allow callmebot to send me messages" de ${esperando.join(', ')}. A chave chega em ` +
+      'até 2 min; passe para o .env (LICITACOES_WHATS). Aviso todo dia até a chave entrar.');
+  } catch (e) {
+    console.warn(`[licitacoes] página do CallMeBot: ${e.message}`);
+    return false;
+  }
+}
+
 function avisarFalha(e) {
   return mandarWhats(`*Robô de licitações:* a busca de hoje falhou (${String(e.message).slice(0, 150)}). ` +
     'Ele tenta de novo na próxima; se repetir, confira a internet do PC.').catch(() => false);
@@ -826,7 +869,7 @@ function mudarSituacao(id, situacao) {
 
 module.exports = {
   buscar, agendar, situacao, listar, itens, mudarSituacao, mandarWhats,
-  objetoInteressa, itemNosso, normalizar, distanciaKm, textoCertidoes, SITUACOES
+  objetoInteressa, itemNosso, normalizar, distanciaKm, textoCertidoes, numeroDoBot, esperandoVaga, SITUACOES
 };
 
 /* ---- Terminal --------------------------------------------------------------- */

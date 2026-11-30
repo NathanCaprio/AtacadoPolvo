@@ -562,6 +562,25 @@ describe('vocabulário', () => {
     }
   });
 
+  test('vaga no CallMeBot: só vale número inteiro, e só para quem ainda não tem chave', () => {
+    const { numeroDoBot, esperandoVaga } = require('./licitacoes');
+    assert.equal(numeroDoBot('<p>Add +34******** ... The bot is currently full. Please check back</p>'), null);
+    assert.equal(numeroDoBot('<b>Add the phone number</b> <strong>+34 644 59 71 67</strong> into'), '+34 644 59 71 67');
+    assert.equal(numeroDoBot('<p>+34********</p>'), null);
+    const antes = { ...process.env };
+    try {
+      process.env.LICITACOES_WHATS = '555195266894:111';
+      process.env.LICITACOES_ESPERA_VAGA = '51 99692-1995, 5551 9526-6894';
+      assert.deepEqual(esperandoVaga(), ['51 99692-1995']);            // o 2º já tem chave (sem o 9)
+      process.env.LICITACOES_WHATS += ',555196921995:222';
+      assert.deepEqual(esperandoVaga(), []);
+    } finally {
+      for (const k of ['LICITACOES_WHATS', 'LICITACOES_ESPERA_VAGA']) {
+        if (antes[k] == null) delete process.env[k]; else process.env[k] = antes[k];
+      }
+    }
+  });
+
   test('distância de Porto Alegre pelo nome do município (com acento e apóstrofo)', () => {
     assert.equal(distanciaKm('Porto Alegre'), 0);
     assert.equal(distanciaKm('Caxias do Sul'), 130);

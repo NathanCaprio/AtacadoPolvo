@@ -605,6 +605,10 @@ analisando, vamos participar, descartada, ganhamos, perdemos).
 - **Certidões:** `LICITACOES_CERTIDOES=CND Federal=2027-03-10;FGTS=...` no
   `.env`; a busca diária avisa 15, 7, 3 e 1 dia antes, no dia e todo dia
   depois de vencida.
+- **Vaga no CallMeBot:** quando ele lota, a ativação não devolve chave.
+  `LICITACOES_ESPERA_VAGA=51 99692-1995` faz a busca diária olhar a página
+  de ativação e avisar no WhatsApp quando o número do robô reaparecer (para
+  sozinho quando esse fone entra no `LICITACOES_WHATS`).
 - **"Item nosso" = está na loja da Tray.** A cada busca o robô baixa o
   catálogo pela API pública da vitrine (`/web_api/products`, ~1.100
   produtos) e compara cada item do edital com os nomes (`server/catalogo-tray.js`:
@@ -627,6 +631,7 @@ analisando, vamos participar, descartada, ganhamos, perdemos).
 | `LICITACOES_WHATS` | — | `fone:chave` do CallMeBot |
 | `LICITACOES_CNPJ` | — | CNPJ do Polvo, para o "Ganhamos!" do resumo |
 | `LICITACOES_CERTIDOES` | — | `Nome=AAAA-MM-DD;...` validade das certidões |
+| `LICITACOES_ESPERA_VAGA` | — | fones esperando vaga no CallMeBot (vírgula entre vários) |
 | `LICITACOES_MIN_ITENS` / `LICITACOES_MIN_PARTE` | `5` / `0.25` | o que vale aviso |
 | `LICITACOES_DIA_RESUMO` | `1` (segunda) | dia do resumo de resultados (0 = domingo) |
 
