@@ -24,7 +24,7 @@ tema no ar, mexer na duplicata, publicar. Quem cuida das cópias, do envio e do 
 Situação em 30/11/2026 (sempre conferir com `npm run tema -- situacao polvo`, que lê da Tray):
 - **No ar: 3615465** ("Cópia tema 3615425 - 25/11/2026 20:31…", publicada em 30/11/2026 16:04 com o commit 29577e1, autoplay e avaliação nova).
   Esse envio foi por ZIP no painel (Playwright por CDP num Edge comum, sem o DevOrca, que não está nesta máquina): o DevOrca não tem o registro dele.
-- **Sem cópia de trabalho**: duplicar o tema no ar antes do próximo envio.
+- **Cópia de trabalho: 3620517** ("Cópia tema 3615465 - 30/11/2026 16:07…", duplicada pelo painel; prévia `opencode_theme=0d7509b3-92bd-4736-979a-2242950298c5`).
 - Rollback: 3615425 (o que estava no ar antes, intacto). "Genesis" (3512519) é o tema antigo. **"agrada dev" não é deste projeto — nunca mexer.**
 
 Caminho manual (só se a API recusar algo, ex.: nome de arquivo com acento): `npm run tema -- zip polvo` no DevOrca
