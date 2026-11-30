@@ -21,10 +21,11 @@ tema no ar, mexer na duplicata, publicar. Quem cuida das cópias, do envio e do 
    caminho, publica pela API do painel, registra, roda o monitor e, se ele achar problema, volta sozinho para o tema
    anterior). Voltar atrás: `npm run tema -- rollback polvo --agora` (publica de novo o tema que estava no ar).
 
-Situação em 25/11/2026 (sempre conferir com `npm run tema -- situacao polvo`, que lê da Tray):
-- **No ar: 3615425** ("Cópia tema 3564393 - 25/11/2026 19:45…", publicada em 25/11/2026 20:16; mesmo conteúdo da 3564393).
-- **Cópia de trabalho: 3615465** ("Cópia tema 3615425 - 25/11/2026 20:31…", prévia `opencode_theme=34e38f7b-7880-4d9c-b640-63f8b16ce5c8`).
-- Rollback: 3564393 (o que estava no ar antes, intacto). "Genesis" (3512519) é o tema antigo. **"agrada dev" não é deste projeto — nunca mexer.**
+Situação em 30/11/2026 (sempre conferir com `npm run tema -- situacao polvo`, que lê da Tray):
+- **No ar: 3615465** ("Cópia tema 3615425 - 25/11/2026 20:31…", publicada em 30/11/2026 16:04 com o commit 29577e1, autoplay e avaliação nova).
+  Esse envio foi por ZIP no painel (Playwright por CDP num Edge comum, sem o DevOrca, que não está nesta máquina): o DevOrca não tem o registro dele.
+- **Sem cópia de trabalho**: duplicar o tema no ar antes do próximo envio.
+- Rollback: 3615425 (o que estava no ar antes, intacto). "Genesis" (3512519) é o tema antigo. **"agrada dev" não é deste projeto — nunca mexer.**
 
 Caminho manual (só se a API recusar algo, ex.: nome de arquivo com acento): `npm run tema -- zip polvo` no DevOrca
 (o mesmo ZIP do `npm run tema-zip` da raiz) → subir na **cópia de trabalho**, nunca na publicada: painel → Aparência
