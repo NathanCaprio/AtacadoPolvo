@@ -594,6 +594,17 @@ analisando, vamos participar, descartada, ganhamos, perdemos).
   "Vale a pena" = 5 itens nossos ou 25% dos itens (`LICITACOES_MIN_ITENS`,
   `LICITACOES_MIN_PARTE`); o mesmo processo publicado duas vezes vai uma vez
   só. Se a busca das 8h falhar, chega um aviso de falha no mesmo WhatsApp.
+- **Quem ganhou (resultados):** depois que uma licitação acompanhada fecha, o
+  robô lê no PNCP o vencedor de cada item nosso (aos poucos: até 300 pedidos
+  por dia, `LICITACOES_MAX_RESULTADOS`; desiste 90 dias depois do prazo) e
+  grava em `licitacoes_resultados`. Com isso: (1) o aviso de licitação nova
+  diz quanto abaixo do estimado os vencedores costumam ficar naquele órgão
+  (a partir de 5 itens homologados); (2) toda segunda-feira chega um resumo
+  "Resultados das licitações": desconto dos vencedores, quem mais levou e
+  "Ganhamos!" quando o vencedor é o CNPJ do Polvo (`LICITACOES_CNPJ`).
+- **Certidões:** `LICITACOES_CERTIDOES=CND Federal=2027-03-10;FGTS=...` no
+  `.env`; a busca diária avisa 15, 7, 3 e 1 dia antes, no dia e todo dia
+  depois de vencida.
 - **"Item nosso" = está na loja da Tray.** A cada busca o robô baixa o
   catálogo pela API pública da vitrine (`/web_api/products`, ~1.100
   produtos) e compara cada item do edital com os nomes (`server/catalogo-tray.js`:
@@ -614,6 +625,10 @@ analisando, vamos participar, descartada, ganhamos, perdemos).
 | `LICITACOES_AUTO` | desligado | `1` = o servidor busca sozinho |
 | `LICITACOES_INTERVALO_HORAS` | `24` | horas entre as buscas automáticas |
 | `LICITACOES_WHATS` | — | `fone:chave` do CallMeBot |
+| `LICITACOES_CNPJ` | — | CNPJ do Polvo, para o "Ganhamos!" do resumo |
+| `LICITACOES_CERTIDOES` | — | `Nome=AAAA-MM-DD;...` validade das certidões |
+| `LICITACOES_MIN_ITENS` / `LICITACOES_MIN_PARTE` | `5` / `0.25` | o que vale aviso |
+| `LICITACOES_DIA_RESUMO` | `1` (segunda) | dia do resumo de resultados (0 = domingo) |
 
 ### Testes
 

@@ -75,7 +75,9 @@ const pncp = {
     5: [item(1, 'SACO PLÁSTICO PARA LIXO 100L PRETO', 1)],
     6: [item(1, 'DETERGENTE NEUTRO 5L')], 7: [item(1, 'DETERGENTE NEUTRO 5L')],
     8: [item(1, 'DETERGENTE NEUTRO 5L')], 9: [item(1, 'DETERGENTE NEUTRO 5L')]
-  }
+  },
+  // Vencedor publicado: resultados[compra][item] = { valor, fornecedor, cnpj, porte }.
+  resultados: {}
 };
 
 function responder(res, status, corpo) {
@@ -101,7 +103,19 @@ function tratarPncp(req, res) {
   const m = /^\/api\/pncp\/v1\/orgaos\/\d+\/compras\/2026\/(\d+)\/itens$/.exec(url.pathname);
   if (m) {
     if (m[1] === '5' && pncp.itensComDefeito) return responder(res, 500, {});
-    return responder(res, 200, url.searchParams.get('pagina') === '1' ? (pncp.itens[m[1]] || []) : []);
+    const ganhos = pncp.resultados[m[1]] || {};
+    const itens = (pncp.itens[m[1]] || []).map(i => ({ ...i, temResultado: !!ganhos[i.numeroItem],
+      situacaoCompraItem: ganhos[i.numeroItem] ? 2 : 1 }));
+    return responder(res, 200, url.searchParams.get('pagina') === '1' ? itens : []);
+  }
+
+  const r = /^\/api\/pncp\/v1\/orgaos\/\d+\/compras\/2026\/(\d+)\/itens\/(\d+)\/resultados$/.exec(url.pathname);
+  if (r) {
+    const g = pncp.resultados[r[1]]?.[r[2]];
+    if (!g) return responder(res, 204);
+    return responder(res, 200, [{ numeroItem: Number(r[2]), valorUnitarioHomologado: g.valor, quantidadeHomologada: 10,
+      nomeRazaoSocialFornecedor: g.fornecedor, niFornecedor: g.cnpj, porteFornecedorNome: g.porte,
+      ordemClassificacaoSrp: 1, dataResultado: '2026-11-20', dataCancelamento: null }]);
   }
   responder(res, 404, {});
 }
@@ -223,6 +237,8 @@ before(async () => {
       LICITACOES_WHATS_URL: `http://127.0.0.1:${whatsFalso.address().port}/whatsapp.php`,
       LICITACOES_PAUSA_MS: '0',
       LICITACOES_WHATS_MAX: '600',   // cabem 3 blocos curtos por mensagem
+      LICITACOES_DIA_RESUMO: 'todos',     // resumo de resultados em qualquer dia
+      LICITACOES_CNPJ: '37.418.777/0001-80',
       LICITACOES_AUTO: '0',
       LICITACOES_UF: 'RS',
       ERP_EMAIL: '', ERP_SENHA: '',
@@ -436,6 +452,36 @@ describe('busca no PNCP', () => {
     assert.equal(porMunicipio(depois, 'Cidade Pouca').itens_nossos, 1);
   });
 
+  test('resultados: lê quem ganhou, manda o resumo e usa o desconto do órgão no aviso seguinte', async () => {
+    // Fecham Caxias (2 itens nossos) e as Cidades 6 a 9 (1 cada): 6 itens.
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(banco);
+    db.prepare(`UPDATE licitacoes SET encerramento = ? WHERE municipio IN
+                ('Caxias do Sul', 'Cidade 6', 'Cidade 7', 'Cidade 8', 'Cidade 9')`).run(emDias(-2));
+    db.close();
+    // Estimado R$ 5,50; vencedor R$ 4,40 = 20% abaixo. Um item de Caxias é nosso (CNPJ do Polvo).
+    const concorrente = { valor: 4.4, fornecedor: 'LIMPA TUDO LTDA', cnpj: '11111111000111', porte: 'ME' };
+    pncp.resultados[1] = { 1: { ...concorrente, cnpj: '37418777000180', fornecedor: 'POLVO' }, 2: concorrente };
+    for (const n of [6, 7, 8, 9]) pncp.resultados[n] = { 1: concorrente };
+    const antes = whats.pedidos.length;
+
+    await buscar(admin);
+    const textos = whats.pedidos.slice(antes).map(p => p.searchParams.get('text'));
+    const resumo = textos.join('\n\n');
+    assert.match(resumo, /\*Resultados das licitações\* \(5\)/);
+    assert.match(resumo, /\*Caxias do Sul\*[^\n]*\n2 itens nossos homologados · 20% abaixo do estimado\n\*Ganhamos 1 item!\*/);
+    assert.match(resumo, /\*Cidade 6\*[^\n]*\n1 item nosso homologado · 20% abaixo do estimado\nMais levou: LIMPA TUDO LTDA \(ME\), 1 item/);
+
+    // Nova compra do mesmo órgão: o aviso traz o desconto dos vencedores ali.
+    pncp.dispensa.push(compra(14, 'Cidade Seguinte', 'Aquisição de detergente', { modalidadeNome: 'Dispensa' }));
+    pncp.itens[14] = [item(1, 'DETERGENTE NEUTRO 5L')];
+    const antes2 = whats.pedidos.length;
+    await buscar(admin);
+    const aviso = whats.pedidos.slice(antes2).map(p => p.searchParams.get('text')).join('\n');
+    assert.match(aviso, /Cidade Seguinte[\s\S]*Nesse órgão os vencedores ficaram 20% abaixo do estimado \(6 itens\)/);
+    assert.doesNotMatch(aviso, /Resultados das licitações/);               // resumo não repete
+  });
+
   test('busca que falha avisa no WhatsApp (npm run licitacoes)', async () => {
     const antes = whats.pedidos.length;
     const bancoFalha = path.join(os.tmpdir(), `polvo-lic-falha-${process.pid}-${Date.now()}.db`);
@@ -498,7 +544,23 @@ describe('comparação com o catálogo da Tray', () => {
 describe('vocabulário', () => {
   // Carrega o módulo num banco próprio, sem encostar no do servidor.
   process.env.BANCO = path.join(os.tmpdir(), `polvo-lic-voc-${process.pid}-${Date.now()}.db`);
-  const { objetoInteressa, itemNosso, distanciaKm } = require('./licitacoes');
+  const { objetoInteressa, itemNosso, distanciaKm, textoCertidoes } = require('./licitacoes');
+
+  test('certidões: avisa 15/7/3/1/0 dias antes e todo dia depois de vencida', () => {
+    process.env.LICITACOES_CERTIDOES = 'CND Federal=2026-12-20; FGTS=2026-12-12;CNDT=2026-12-01;Estadual=2027-06-30';
+    try {
+      const t = textoCertidoes('2026-12-05');
+      assert.match(t, /^\*Certidões da empresa\*/);
+      assert.match(t, /CND Federal: vence em 15 dias \(20\/12\)/);
+      assert.match(t, /FGTS: vence em 7 dias \(12\/12\)/);
+      assert.match(t, /\*CNDT: VENCIDA desde 01\/12\*/);
+      assert.doesNotMatch(t, /Estadual/);
+      assert.equal(textoCertidoes('2026-11-01'), '');                     // nada perto de vencer
+      assert.match(textoCertidoes('2026-12-11'), /FGTS: vence amanhã/);
+    } finally {
+      delete process.env.LICITACOES_CERTIDOES;
+    }
+  });
 
   test('distância de Porto Alegre pelo nome do município (com acento e apóstrofo)', () => {
     assert.equal(distanciaKm('Porto Alegre'), 0);

@@ -331,6 +331,18 @@ async function rodar(avisar) {
     reclassificar(classificar);
 
     const avisadas = avisar ? await avisarNovas() : 0;
+
+    // Quem ganhou as que já fecharam. Falha aqui não derruba a busca: o que
+    // não leu hoje fica para amanhã.
+    let resultados = { lidos: 0, pedidos: 0 }, resumidas = 0, erroResultados = '';
+    try {
+      resultados = await coletarResultados(classificar);
+      if (avisar) resumidas = await resumirResultados();
+      if (avisar) await avisarCertidoes();
+    } catch (e) {
+      erroResultados = `resultados: ${e.message}`;
+    }
+
     const segundos = Math.round((Date.now() - inicio) / 1000);
     db.prepare(`UPDATE licitacoes_buscas SET fim = datetime('now'), situacao = 'ok', lidas = ?,
                 candidatas = ?, novas = ?, avisadas = ?, mensagem = ? WHERE id = ?`)
@@ -338,9 +350,13 @@ async function rodar(avisar) {
         falhas.length ? `${falhas.length} modalidade(s) não leram: ${falhas[0]}` : '',
         falhasItens ? `${falhasItens} compra(s) sem itens; tenta de novo na próxima` : '',
         !idx ? 'sem catálogo da Tray: itens pela lista de tipos'
-          : idx.origem === 'copia' ? 'Tray fora: catálogo da última cópia' : ''
+          : idx.origem === 'copia' ? 'Tray fora: catálogo da última cópia' : '',
+        resultados.lidos ? `${resultados.lidos} resultado(s) de item lido(s)` : '',
+        resumidas ? `resumo de ${resumidas} resultado(s) no WhatsApp` : '',
+        erroResultados
       ].filter(Boolean).join(' · ') || null, idBusca);
-    return { lidas, candidatas: candidatas.size, novas, avisadas, segundos, produtos: idx ? idx.total : 0 };
+    return { lidas, candidatas: candidatas.size, novas, avisadas, segundos, produtos: idx ? idx.total : 0,
+             resultados: resultados.lidos, resumidas };
   } catch (e) {
     db.prepare(`UPDATE licitacoes_buscas SET fim = datetime('now'), situacao = 'erro', mensagem = ?
                 WHERE id = ?`).run(String(e.message).slice(0, 300), idBusca);
@@ -472,8 +488,9 @@ const blocoDoAviso = l => [
     (l.itens_me_epp ? ` · ${l.itens_me_epp} só ME/EPP` : ''),
   `Até ${dataCurta(l.encerramento)} (${quando(l.encerramento)})` +
     (l.valor_estimado ? ` · edital ${reaisCurto(l.valor_estimado)}` : ''),
+  textoDesconto(l.id_pncp),
   l.link_pncp
-].join('\n');
+].filter(Boolean).join('\n');
 
 /* Vale avisar? Compra grande com 1 item nosso em 60 é ruído: precisa de
    pelo menos MIN_ITENS itens nossos ou MIN_PARTE dos itens. A que não passa
@@ -546,6 +563,201 @@ async function avisarNovas() {
 
 /* A busca roda sozinha às 8h: se der erro (PNCP fora, sem internet), a equipe
    fica sabendo pelo mesmo WhatsApp — senão o silêncio parece "nada novo". */
+/* ---- Resultados: quem ganhou e por quanto ------------------------------------
+   Depois que uma licitação acompanhada fecha, o órgão publica no PNCP o
+   vencedor de cada item (um pedido por item). O robô lê só os itens nossos,
+   no máximo MAX_PEDIDOS_RESULTADOS pedidos por dia (o resto fica para o dia
+   seguinte), e desiste de uma compra 90 dias depois do prazo.
+
+   Serve para duas coisas:
+   - no aviso de licitação nova: quanto abaixo do estimado os vencedores
+     costumam ficar naquele órgão (mesmo item, mesma unidade: comparação
+     justa, ao contrário de comparar preço entre editais diferentes);
+   - resumo semanal no WhatsApp: quem levou cada licitação avisada, com que
+     desconto, e se fomos nós (LICITACOES_CNPJ).                         */
+
+const MAX_PEDIDOS_RESULTADOS = Number(process.env.LICITACOES_MAX_RESULTADOS || 300);
+// Item que terminou sem vencedor: 3 anulado/revogado/cancelado, 4 deserto, 5 fracassado.
+const ITEM_SEM_VENCEDOR = new Set([3, 4, 5]);
+
+const partesDoId = id => {          // "88830609000139-1-000488/2026"
+  const [cnpj, , resto] = id.split('-');
+  const [seq, ano] = resto.split('/');
+  return { cnpj, ano, seq: Number(seq) };
+};
+
+async function coletarResultados(classificar) {
+  const agora = agoraBrasilia();
+  const corte = new Date(Date.now() - 3 * 3600e3 - 90 * 864e5).toISOString().slice(0, 19);
+  const fechadas = db.prepare(`
+    SELECT id, id_pncp, itens, encerramento FROM licitacoes
+     WHERE resultados_lidos = 0 AND itens_nossos > 0 AND encerramento < ? ORDER BY encerramento
+  `).all(agora);
+  const jaLido = db.prepare('SELECT 1 FROM licitacoes_resultados WHERE id_pncp = ? AND item = ?');
+  const guardar = db.prepare(`
+    INSERT OR REPLACE INTO licitacoes_resultados (id_pncp, item, descricao, produto, quantidade, unidade,
+      valor_estimado, valor_vencedor, fornecedor, cnpj_fornecedor, porte, data_resultado)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const encerrar = db.prepare('UPDATE licitacoes SET resultados_lidos = 1 WHERE id = ?');
+
+  let pedidos = 0, lidos = 0;
+  for (const l of fechadas) {
+    if (pedidos >= MAX_PEDIDOS_RESULTADOS) break;
+    if (l.encerramento < corte) { encerrar.run(l.id); continue; }
+
+    const { cnpj, ano, seq } = partesDoId(l.id_pncp);
+    const base = `/pncp/v1/orgaos/${cnpj}/compras/${ano}/${seq}/itens`;
+    let situacao;
+    try {
+      await esperar(PAUSA_MS);
+      pedidos++;
+      situacao = new Map((await pedirPncp(`${base}?pagina=1&tamanhoPagina=500`) || [])
+        .map(i => [i.numeroItem, i]));
+    } catch {
+      continue;
+    }
+
+    let faltam = 0;
+    for (const it of JSON.parse(l.itens || '[]').filter(i => i.nosso)) {
+      if (jaLido.get(l.id_pncp, it.n)) continue;
+      const s = situacao.get(it.n);
+      if (s && !s.temResultado && ITEM_SEM_VENCEDOR.has(Number(s.situacaoCompraItem))) continue;
+      if (!s || !s.temResultado || pedidos >= MAX_PEDIDOS_RESULTADOS) { faltam++; continue; }
+      let r;
+      try {
+        await esperar(PAUSA_MS);
+        pedidos++;
+        r = ((await pedirPncp(`${base}/${it.n}/resultados`)) || [])
+          .filter(x => !x.dataCancelamento)
+          .sort((a, b) => (a.ordemClassificacaoSrp || 1) - (b.ordemClassificacaoSrp || 1))[0];
+      } catch { /* fica para amanhã */ }
+      if (!r) { faltam++; continue; }
+      guardar.run(l.id_pncp, it.n, it.descricao, it.produto || classificar(it.descricao).produto || null,
+        r.quantidadeHomologada ?? it.quantidade ?? null, it.unidade || null, it.valor ?? null,
+        r.valorUnitarioHomologado ?? null, String(r.nomeRazaoSocialFornecedor || '').slice(0, 150),
+        String(r.niFornecedor || ''), r.porteFornecedorNome || null, r.dataResultado || null);
+      lidos++;
+    }
+    if (!faltam) encerrar.run(l.id);
+  }
+  return { lidos, pedidos };
+}
+
+/* Desconto médio dos vencedores sobre o preço estimado, nos itens nossos já
+   homologados daquele órgão. Ignora razão absurda (erro de unidade no
+   edital: vencedor 10x acima ou 95% abaixo). null com menos de 5 itens.  */
+function descontoDoOrgao(idPncp) {
+  const cnpj = idPncp.split('-')[0];
+  const r = db.prepare(`
+    SELECT COUNT(*) AS n, AVG(1 - valor_vencedor / valor_estimado) AS d
+      FROM licitacoes_resultados
+     WHERE id_pncp LIKE ? AND valor_estimado > 0 AND valor_vencedor > 0
+       AND valor_vencedor / valor_estimado BETWEEN 0.05 AND 3
+  `).get(`${cnpj}-%`);
+  return r.n >= 5 ? { itens: r.n, desconto: r.d } : null;
+}
+
+function textoDesconto(idPncp) {
+  const d = descontoDoOrgao(idPncp);
+  if (!d) return '';
+  const pct = Math.round(Math.abs(d.desconto) * 100);
+  return `Nesse órgão os vencedores ficaram ${pct}% ${d.desconto >= 0 ? 'abaixo' : 'acima'} do estimado (${d.itens} itens)`;
+}
+
+/* Resumo de resultados: um por semana (segunda-feira, ou LICITACOES_DIA_RESUMO
+   = 0 a 6, "todos" nos testes). Entra cada licitação avisada cujos itens
+   nossos já foram todos lidos e que tem pelo menos um vencedor.          */
+const CNPJ_POLVO = String(process.env.LICITACOES_CNPJ || '').replace(/\D/g, '');
+
+async function resumirResultados() {
+  const dia = process.env.LICITACOES_DIA_RESUMO || '1';
+  if (dia !== 'todos' && new Date(Date.now() - 3 * 3600e3).getUTCDay() !== Number(dia)) return 0;
+  const prontas = db.prepare(`
+    SELECT l.id, l.id_pncp, l.municipio, l.objeto FROM licitacoes l
+     WHERE l.resultados_lidos = 1 AND l.resumida = 0 AND l.avisada = 1
+       AND EXISTS (SELECT 1 FROM licitacoes_resultados r WHERE r.id_pncp = l.id_pncp)
+     ORDER BY l.encerramento
+  `).all();
+  if (!prontas.length) return 0;
+
+  const itensDa = db.prepare(`SELECT valor_estimado, valor_vencedor, fornecedor, cnpj_fornecedor, porte
+                                FROM licitacoes_resultados WHERE id_pncp = ?`);
+  const blocos = prontas.map(l => {
+    const rs = itensDa.all(l.id_pncp);
+    const comPreco = rs.filter(r => r.valor_estimado > 0 && r.valor_vencedor > 0 &&
+                                    r.valor_vencedor / r.valor_estimado >= 0.05 && r.valor_vencedor / r.valor_estimado <= 3);
+    const desconto = comPreco.length
+      ? Math.round(comPreco.reduce((s, r) => s + (1 - r.valor_vencedor / r.valor_estimado), 0) / comPreco.length * 100)
+      : null;
+    const porFornecedor = new Map();
+    for (const r of rs) {
+      const f = porFornecedor.get(r.fornecedor) || { n: 0, porte: r.porte };
+      f.n++;
+      porFornecedor.set(r.fornecedor, f);
+    }
+    const [nome, top] = [...porFornecedor.entries()].sort((a, b) => b[1].n - a[1].n)[0];
+    const nossos = CNPJ_POLVO ? rs.filter(r => r.cnpj_fornecedor === CNPJ_POLVO).length : 0;
+    return [
+      `*${l.municipio}* · ${l.objeto.length > 70 ? l.objeto.slice(0, 67) + '...' : l.objeto}`,
+      (rs.length === 1 ? '1 item nosso homologado' : `${rs.length} itens nossos homologados`) +
+        (desconto != null ? ` · ${Math.abs(desconto)}% ${desconto >= 0 ? 'abaixo' : 'acima'} do estimado` : ''),
+      nossos ? `*Ganhamos ${nossos === 1 ? '1 item' : `${nossos} itens`}!*`
+        : `Mais levou: ${nome}${top.porte ? ` (${top.porte})` : ''}, ${top.n === 1 ? '1 item' : `${top.n} itens`}`
+    ].join('\n');
+  });
+
+  let enviadas = 0;
+  const marcar = db.prepare('UPDATE licitacoes SET resumida = 1 WHERE id = ?');
+  let lote = [], tamanho = 0;
+  const mandarLote = async () => {
+    if (!lote.length) return true;
+    if (!await mandarWhats(`*Resultados das licitações* (${prontas.length})\n\n` + lote.map(x => x.bloco).join('\n\n'))) return false;
+    for (const x of lote) marcar.run(x.id);
+    enviadas += lote.length;
+    lote = []; tamanho = 0;
+    return true;
+  };
+  for (const [i, bloco] of blocos.entries()) {
+    if (tamanho + bloco.length > MAX_MENSAGEM - 60 && !await mandarLote()) return enviadas;
+    lote.push({ id: prontas[i].id, bloco });
+    tamanho += bloco.length + 2;
+  }
+  await mandarLote();
+  return enviadas;
+}
+
+/* ---- Certidões ----------------------------------------------------------------
+   Sem certidão em dia a empresa é inabilitada mesmo com o melhor preço. As
+   validades ficam no .env (mudam a cada renovação):
+       LICITACOES_CERTIDOES=CND Federal=2027-03-10;FGTS=2026-12-20;CNDT=2027-05-01
+   Avisa 15, 7, 3 e 1 dia antes, no dia e todo dia depois de vencida (até a
+   data nova entrar no .env). Sem estado: decide pela data de hoje.       */
+const AVISAR_DIAS = new Set([15, 7, 3, 1, 0]);
+
+function certidoes() {
+  return String(process.env.LICITACOES_CERTIDOES || '').split(';').map(s => s.trim()).filter(Boolean)
+    .map(s => { const i = s.lastIndexOf('='); return { nome: s.slice(0, i).trim(), validade: s.slice(i + 1).trim() }; })
+    .filter(c => c.nome && /^\d{4}-\d{2}-\d{2}$/.test(c.validade));
+}
+
+function textoCertidoes(hoje = agoraBrasilia().slice(0, 10)) {
+  const linhas = [];
+  for (const c of certidoes()) {
+    const dias = Math.round((Date.parse(c.validade) - Date.parse(hoje)) / 864e5);
+    const data = `${c.validade.slice(8, 10)}/${c.validade.slice(5, 7)}`;
+    if (dias < 0) linhas.push(`*${c.nome}: VENCIDA desde ${data}*`);
+    else if (AVISAR_DIAS.has(dias)) linhas.push(`${c.nome}: vence ${dias === 0 ? 'hoje' : dias === 1 ? 'amanhã' : `em ${dias} dias`} (${data})`);
+  }
+  return linhas.length
+    ? '*Certidões da empresa*\n' + linhas.join('\n') + '\nSem certidão em dia, a empresa é inabilitada na licitação. Depois de renovar, atualize a data no .env (LICITACOES_CERTIDOES).'
+    : '';
+}
+
+async function avisarCertidoes() {
+  const texto = textoCertidoes();
+  return texto ? mandarWhats(texto) : false;
+}
+
 function avisarFalha(e) {
   return mandarWhats(`*Robô de licitações:* a busca de hoje falhou (${String(e.message).slice(0, 150)}). ` +
     'Ele tenta de novo na próxima; se repetir, confira a internet do PC.').catch(() => false);
@@ -614,7 +826,7 @@ function mudarSituacao(id, situacao) {
 
 module.exports = {
   buscar, agendar, situacao, listar, itens, mudarSituacao, mandarWhats,
-  objetoInteressa, itemNosso, normalizar, distanciaKm, SITUACOES
+  objetoInteressa, itemNosso, normalizar, distanciaKm, textoCertidoes, SITUACOES
 };
 
 /* ---- Terminal --------------------------------------------------------------- */

@@ -226,6 +226,26 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_licitacoes_encerramento ON licitacoes(encerramento);
 
+  -- Quem ganhou e por quanto, item a item, nas licitações acompanhadas que já
+  -- fecharam (só os itens nossos). Base do "desconto dos vencedores" por
+  -- órgão e do resumo semanal de resultados.
+  CREATE TABLE IF NOT EXISTS licitacoes_resultados (
+    id_pncp         TEXT NOT NULL,
+    item            INTEGER NOT NULL,
+    descricao       TEXT NOT NULL DEFAULT '',
+    produto         TEXT,                     -- produto da loja que casou
+    quantidade      REAL,
+    unidade         TEXT,
+    valor_estimado  REAL,                     -- unitário estimado pelo órgão
+    valor_vencedor  REAL,                     -- unitário homologado
+    fornecedor      TEXT,
+    cnpj_fornecedor TEXT,
+    porte           TEXT,                     -- ME, EPP, Demais
+    data_resultado  TEXT,
+    lido_em         TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (id_pncp, item)
+  );
+
   CREATE TABLE IF NOT EXISTS licitacoes_buscas (
     id         INTEGER PRIMARY KEY,
     inicio     TEXT NOT NULL DEFAULT (datetime('now')),
@@ -314,6 +334,15 @@ function migrar() {
   // vende — o que dá para faturar, não o valor do edital inteiro.
   if (!colunas('licitacoes').includes('valor_nosso')) {
     db.exec('ALTER TABLE licitacoes ADD COLUMN valor_nosso REAL');
+  }
+  // Resultados (quem ganhou): 0 = ainda falta ler; 1 = todos os itens nossos
+  // lidos ou desistiu (90 dias sem resultado). resumida = já foi no resumo
+  // semanal de resultados do WhatsApp.
+  if (!colunas('licitacoes').includes('resultados_lidos')) {
+    db.exec('ALTER TABLE licitacoes ADD COLUMN resultados_lidos INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!colunas('licitacoes').includes('resumida')) {
+    db.exec('ALTER TABLE licitacoes ADD COLUMN resumida INTEGER NOT NULL DEFAULT 0');
   }
 }
 
