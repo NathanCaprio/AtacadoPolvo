@@ -354,6 +354,11 @@ function destinos() {
     .map(([fone, chave]) => ({ fone, chave }));
 }
 
+/* O CallMeBot responde 200 (ou 210, "na fila") até quando recusa, com o
+   motivo no corpo. Só vale como enviada se o corpo confirmar. Limite do
+   plano grátis: 16 mensagens a cada 4 h por número; passando disso ele
+   segura, agrupa e manda depois — por isso o aviso junta várias licitações
+   numa mensagem (MAX_MENSAGEM).                                          */
 async function mandarWhats(texto) {
   const lista = destinos();
   if (!lista.length) return false;
@@ -362,8 +367,10 @@ async function mandarWhats(texto) {
     try {
       const url = `${URL_WHATS}?phone=${fone}&text=${encodeURIComponent(texto)}&apikey=${encodeURIComponent(chave)}`;
       const r = await fetch(url, { signal: AbortSignal.timeout(30 * 1000) });
-      if (r.ok) algum = true;
-      else console.warn(`[licitacoes] WhatsApp para ...${fone.slice(-4)} respondeu ${r.status}`);
+      const corpo = (await r.text()).replace(/<[^>]+>/g, ' ');
+      if (r.ok && /queued|message sent|added into the queue/i.test(corpo)) algum = true;
+      else console.warn(`[licitacoes] WhatsApp para ...${fone.slice(-4)} recusou (${r.status}): ` +
+        corpo.replace(/\s+/g, ' ').replace(chave, '<chave>').trim().slice(-200));
     } catch (e) {
       console.warn(`[licitacoes] WhatsApp para ...${fone.slice(-4)} falhou: ${e.message}`);
     }
@@ -381,27 +388,27 @@ function quando(iso) {
   return dias <= 0 ? 'hoje' : dias === 1 ? 'amanhã' : `em ${dias} dias`;
 }
 
-function textoDoAviso(lista, parte, partes, total) {
-  const blocos = lista.map(l => [
-    `*${l.municipio}* · ${l.modalidade}`,
-    l.objeto.length > 140 ? l.objeto.slice(0, 137) + '...' : l.objeto,
-    `${l.itens_nossos} de ${l.total_itens} itens que vendemos` +
-      (l.itens_me_epp ? ` · ${l.itens_me_epp} só ME/EPP` : ''),
-    `Propostas até ${dataCurta(l.encerramento)} (${quando(l.encerramento)})` +
-      (l.valor_estimado ? ` · estimado ${reais(l.valor_estimado)}` : ''),
-    `Edital: ${l.link_pncp}`,
-    l.link_origem ? `Disputa: ${l.link_origem}` : ''
-  ].filter(Boolean).join('\n'));
-  return `*Licitações novas no ${UF}* (${total})` + (partes > 1 ? ` · parte ${parte}/${partes}` : '') +
-    '\n\n' + blocos.join('\n\n');
-}
+/* Um bloco por licitação. Sem o link da disputa (a página do edital no PNCP
+   aponta para ele): cada caractere conta para caber mais por mensagem.   */
+const blocoDoAviso = l => [
+  `*${l.municipio}* · ${l.modalidade}`,
+  l.objeto.length > 110 ? l.objeto.slice(0, 107) + '...' : l.objeto,
+  `${l.itens_nossos} de ${l.total_itens} itens nossos` + (l.itens_me_epp ? ` · ${l.itens_me_epp} só ME/EPP` : ''),
+  `Até ${dataCurta(l.encerramento)} (${quando(l.encerramento)})` +
+    (l.valor_estimado ? ` · ${reais(l.valor_estimado)}` : ''),
+  l.link_pncp
+].join('\n');
+
+const cabecalho = (total, parte, partes) =>
+  `*Licitações novas no ${UF}* (${total})` + (partes > 1 ? ` · ${parte}/${partes}` : '');
 
 /* Manda TODAS as novas com item nosso que ainda estão abertas (o WhatsApp é o
-   único lugar onde a equipe vê a lista), em mensagens de POR_MENSAGEM — o
-   texto vai na URL do CallMeBot e tem que ser curto. A mais urgente primeiro.
-   Mensagem que falha para todos os números para aqui: o resto vai na próxima
+   único lugar onde a equipe vê a lista), a que fecha antes primeiro, juntando
+   blocos até MAX_MENSAGEM caracteres por mensagem — o texto vai na URL do
+   CallMeBot, e o plano grátis só entrega na hora 16 mensagens a cada 4 h.
+   Mensagem recusada para todos os números para aqui: o resto vai na próxima
    rodada. Devolve quantas foram avisadas.                                 */
-const POR_MENSAGEM = 4;
+const MAX_MENSAGEM = Number(process.env.LICITACOES_WHATS_MAX || 2000);
 
 async function avisarNovas() {
   if (!destinos().length) return 0;
@@ -414,15 +421,27 @@ async function avisarNovas() {
   `).all(agoraBrasilia());
   if (!pendentes.length) return 0;
 
+  const grupos = [];
+  let atual = null;
+  for (const l of pendentes) {
+    const bloco = blocoDoAviso(l);
+    if (!atual || atual.tamanho + bloco.length + 2 > MAX_MENSAGEM - 60) {   // 60: cabeçalho
+      atual = { blocos: [], ids: [], tamanho: 0 };
+      grupos.push(atual);
+    }
+    atual.blocos.push(bloco);
+    atual.ids.push(l.id);
+    atual.tamanho += bloco.length + 2;
+  }
+
   const marcar = db.prepare('UPDATE licitacoes SET avisada = 1 WHERE id = ?');
-  const partes = Math.ceil(pendentes.length / POR_MENSAGEM);
   let avisadas = 0;
-  for (let p = 0; p < partes; p++) {
-    const lista = pendentes.slice(p * POR_MENSAGEM, (p + 1) * POR_MENSAGEM);
-    if (p) await esperar(PAUSA_MS * 6);           // o CallMeBot não gosta de rajada
-    if (!await mandarWhats(textoDoAviso(lista, p + 1, partes, pendentes.length))) break;
-    for (const l of lista) marcar.run(l.id);
-    avisadas += lista.length;
+  for (const [i, g] of grupos.entries()) {
+    if (i) await esperar(PAUSA_MS * 6);           // o CallMeBot não gosta de rajada
+    const texto = cabecalho(pendentes.length, i + 1, grupos.length) + '\n\n' + g.blocos.join('\n\n');
+    if (!await mandarWhats(texto)) break;
+    for (const id of g.ids) marcar.run(id);
+    avisadas += g.ids.length;
   }
   return avisadas;
 }

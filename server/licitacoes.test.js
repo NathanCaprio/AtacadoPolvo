@@ -106,7 +106,7 @@ function tratarPncp(req, res) {
   responder(res, 404, {});
 }
 
-const whats = { pedidos: [] };
+const whats = { pedidos: [], recusar: false };   // recusar: responde 200 com erro no corpo
 
 /* ---- Infra ---------------------------------------------------------------- */
 
@@ -181,7 +181,8 @@ before(async () => {
   whatsFalso = http.createServer((req, res) => {
     whats.pedidos.push(new URL(req.url, 'http://x'));
     res.writeHead(200, { 'Content-Type': 'text/html' });
-    res.end('Message queued');
+    res.end(whats.recusar ? '<p>APIKey is invalid. Please check it.</p>'
+      : '<p>Message queued. You will receive it in a few seconds.</p>');
   });
   await new Promise(ok => whatsFalso.listen(0, '127.0.0.1', ok));
 
@@ -198,6 +199,7 @@ before(async () => {
       LICITACOES_WHATS: '5551999990000:chave123',
       LICITACOES_WHATS_URL: `http://127.0.0.1:${whatsFalso.address().port}/whatsapp.php`,
       LICITACOES_PAUSA_MS: '0',
+      LICITACOES_WHATS_MAX: '600',   // cabem 3 blocos curtos por mensagem
       LICITACOES_AUTO: '0',
       LICITACOES_UF: 'RS',
       ERP_EMAIL: '', ERP_SENHA: '',
@@ -276,24 +278,25 @@ describe('busca no PNCP', () => {
     assert.equal(primeira.busca.whatsapp, true);
   });
 
-  test('WhatsApp: todas as que têm item nosso, 4 por mensagem, a mais urgente primeiro', () => {
+  test('WhatsApp: todas as que têm item nosso, juntadas até o limite de tamanho, a mais urgente primeiro', () => {
     assert.equal(whats.pedidos.length, 2);
     const [p1, p2] = whats.pedidos;
     assert.equal(p1.searchParams.get('phone'), '5551999990000');
     assert.equal(p1.searchParams.get('apikey'), 'chave123');
 
     const t1 = p1.searchParams.get('text');
-    assert.match(t1, /^\*Licitações novas no RS\* \(5\) · parte 1\/2/);
-    assert.deepEqual(t1.match(/Cidade \d/g), ['Cidade 6', 'Cidade 7', 'Cidade 8', 'Cidade 9']);
+    assert.match(t1, /^\*Licitações novas no RS\* \(5\) · 1\/2\n/);
+    assert.ok(t1.length <= 600, String(t1.length));
+    assert.deepEqual(t1.match(/Cidade \d/g), ['Cidade 6', 'Cidade 7', 'Cidade 8']);
     assert.match(t1, /\(em 2 dias\)/);              // Cidade 6: emDias(6 - 4)
 
     const t2 = p2.searchParams.get('text');
-    assert.match(t2, /parte 2\/2/);
-    assert.match(t2, /Caxias do Sul/);
-    assert.match(t2, /2 de 3 itens que vendemos · 2 só ME\/EPP/);
+    assert.match(t2, /^\*Licitações novas no RS\* \(5\) · 2\/2\n/);
+    assert.deepEqual(t2.match(/Cidade \d|Caxias do Sul/g), ['Cidade 9', 'Caxias do Sul']);
+    assert.match(t2, /2 de 3 itens nossos · 2 só ME\/EPP/);
     assert.match(t2, /\(em 10 dias\)/);
-    assert.match(t2, /Disputa: https:\/\/disputa\.exemplo\.gov\.br\/edital\/1/);
-    assert.doesNotMatch(t1 + t2, /Santa Maria|Panambi|painel/);
+    assert.match(t2, /https:\/\/pncp\.gov\.br\/app\/editais\/88000000000100\/2026\/1/);
+    assert.doesNotMatch(t1 + t2, /Santa Maria|Panambi|painel|disputa\.exemplo/);
   });
 
   test('itens de uma compra; 404 para id que não existe', async () => {
@@ -336,9 +339,27 @@ describe('busca no PNCP', () => {
 
     assert.equal(whats.pedidos.length, 3);
     const texto = whats.pedidos[2].searchParams.get('text');
-    assert.match(texto, /^\*Licitações novas no RS\* \(1\)\n/);   // sem "parte"
+    assert.match(texto, /^\*Licitações novas no RS\* \(1\)\n/);   // sem "1/1"
     assert.match(texto, /Panambi/);
     assert.doesNotMatch(texto, /Caxias do Sul|Santa Maria|Cidade/);
+  });
+
+  test('CallMeBot recusou (200 com erro no corpo): não marca, manda na rodada seguinte', async () => {
+    pncp.dispensa.push(compra(10, 'Cidade Nova', 'Aquisição de detergente', { modalidadeNome: 'Dispensa' }));
+    pncp.itens[10] = [item(1, 'DETERGENTE NEUTRO 5L')];
+    const antes = whats.pedidos.length;
+
+    whats.recusar = true;
+    const recusada = await buscar(admin);
+    assert.equal(recusada.busca.historico[0].avisadas, 0);
+    assert.equal(porMunicipio(recusada, 'Cidade Nova').avisada, 0);
+
+    whats.recusar = false;
+    const aceita = await buscar(admin);
+    assert.equal(aceita.busca.historico[0].avisadas, 1);
+    assert.equal(porMunicipio(aceita, 'Cidade Nova').avisada, 1);
+    assert.match(whats.pedidos.at(-1).searchParams.get('text'), /Cidade Nova/);
+    assert.equal(whats.pedidos.length, antes + 2);
   });
 
   test('o PNCP só recebe GET', () => {
