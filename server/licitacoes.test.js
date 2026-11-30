@@ -28,7 +28,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-let processo, pncpFalso, whatsFalso, BASE, banco;
+let processo, pncpFalso, whatsFalso, trayFalsa, BASE, banco, copiaCatalogo;
 
 /* ---- PNCP falso ------------------------------------------------------------- */
 
@@ -108,6 +108,24 @@ function tratarPncp(req, res) {
 
 const whats = { pedidos: [], recusar: false };   // recusar: responde 200 com erro no corpo
 
+/* Vitrine da Tray falsa: /web_api/products em ISO-8859-1, 50 por página,
+   como a de verdade. fora = responde 503 (testa a cópia local).          */
+const tray = {
+  fora: false,
+  produtos: ['Detergente Neutro 500ml Ypê', 'Papel Higiênico Rolão 300m c/8 Rolos', 'Saco de Lixo 100L Preto 100un',
+    'Água Sanitária 5L Clean Vale', 'Garfo Refeição Cristal 50un', 'Kit Pano 40x67 Alvejado c/ 4un']
+    .map((name, i) => ({ Product: { id: String(i + 1), name } }))
+};
+function tratarTray(req, res) {
+  const url = new URL(req.url, 'http://x');
+  if (tray.fora || url.pathname !== '/web_api/products') { res.writeHead(503); return res.end(); }
+  const pagina = Number(url.searchParams.get('page') || 1);
+  const corpo = JSON.stringify({ paging: { total: tray.produtos.length, page: pagina, limit: 50 },
+    Products: tray.produtos.slice((pagina - 1) * 50, pagina * 50) });
+  res.writeHead(200, { 'Content-Type': 'application/json; charset=ISO-8859-1' });
+  res.end(Buffer.from(corpo, 'latin1'));
+}
+
 /* ---- Infra ---------------------------------------------------------------- */
 
 function portaLivre() {
@@ -176,6 +194,9 @@ async function buscar(admin) {
 const porMunicipio = (lista, nome) => lista.licitacoes.find(l => l.municipio === nome);
 
 before(async () => {
+  trayFalsa = http.createServer(tratarTray);
+  await new Promise(ok => trayFalsa.listen(0, '127.0.0.1', ok));
+  copiaCatalogo = path.join(os.tmpdir(), `polvo-catalogo-${process.pid}-${Date.now()}.json`);
   pncpFalso = http.createServer(tratarPncp);
   await new Promise(ok => pncpFalso.listen(0, '127.0.0.1', ok));
   whatsFalso = http.createServer((req, res) => {
@@ -194,6 +215,8 @@ before(async () => {
     env: {
       ...process.env,
       BANCO: banco,
+      TRAY_LOJA_URL: `http://127.0.0.1:${trayFalsa.address().port}`,
+      CATALOGO_TRAY: copiaCatalogo,
       PORTA: String(porta),
       PNCP_URL: `http://127.0.0.1:${pncpFalso.address().port}/api`,
       LICITACOES_WHATS: '5551999990000:chave123',
@@ -220,6 +243,8 @@ after(() => {
   processo?.kill();
   pncpFalso?.close();
   whatsFalso?.close();
+  trayFalsa?.close();
+  try { fs.unlinkSync(copiaCatalogo); } catch { /* pode não existir */ }
   for (const sufixo of ['', '-wal', '-shm']) {
     try { fs.unlinkSync(banco + sufixo); } catch { /* Windows segura o arquivo um instante */ }
   }
@@ -304,7 +329,25 @@ describe('busca no PNCP', () => {
     const r = await admin(`/api/admin/licitacoes/${caxias.id}/itens`);
     assert.equal(r.status, 200);
     assert.deepEqual(r.dados.itens.map(i => [i.nosso, i.meEpp]), [[true, true], [true, true], [false, false]]);
+    // Cada item nosso diz qual produto da loja (Tray) corresponde a ele.
+    assert.deepEqual(r.dados.itens.map(i => i.produto),
+      ['Detergente Neutro 500ml Ypê', 'Papel Higiênico Rolão 300m c/8 Rolos', null]);
     assert.equal((await admin('/api/admin/licitacoes/999999/itens')).status, 404);
+  });
+
+  test('catálogo da Tray: grava cópia e usa ela quando a Tray está fora', async () => {
+    const copia = JSON.parse(fs.readFileSync(copiaCatalogo, 'utf8'));
+    assert.equal(copia.length, tray.produtos.length);
+    assert.equal(copia[0].nome, 'Detergente Neutro 500ml Ypê');           // acento lido certo (latin1)
+
+    tray.fora = true;
+    try {
+      const r = await buscar(admin);
+      assert.match(r.busca.historico[0].mensagem, /Tray fora: catálogo da última cópia/);
+      assert.equal(porMunicipio(r, 'Caxias do Sul').itens_nossos, 2);   // continua pelo catálogo
+    } finally {
+      tray.fora = false;
+    }
   });
 
   test('situação: valida, grava e entra na auditoria', async () => {
@@ -368,6 +411,42 @@ describe('busca no PNCP', () => {
   });
 });
 
+describe('comparação com o catálogo da Tray', () => {
+  const { indice, casar } = require('./catalogo-tray');
+  const idx = indice(['Detergente 5L Actualy Neutro', 'Papel Higiênico Rolão Florax 300m', 'Papel Toalha Interfolhado Montana',
+    'Saco de Lixo 100L Premium Preto', 'Kit Pano 40x67 Alvejado c/ 4un', 'Esponja de Aço Nobre', 'Pano Flanela Branca 28x38cm',
+    'Garfo Refeição Especial Cristal 50un', 'Copo 200ml Transparente Copobel 100un', 'Vassoura de Nylon',
+    'Pasta Plástica Folha Ofício A4 Azul', 'Desengripante Spray 300ml', 'Desengordurante Multiuso 500ml',
+    'Ácido Oxálico 1kg', 'Refil Mop Triangular Microfibra', 'Água Sanitária 5L Clean Vale',
+    'Álcool em Gel Acendedor Flops 5L', 'Álcool em Gel 70 Bactericida Flops 500ml'].map(nome => ({ nome })));
+
+  test('acha o produto da loja pelo nome do edital', () => {
+    for (const [edital, produto] of [
+      ['DETERGENTE LÍQUIDO NEUTRO 500ML', 'Detergente 5L Actualy Neutro'],
+      ['LOTE 14 - Papel Higiênico Folha Dupla', 'Papel Higiênico Rolão Florax 300m'],
+      ['SACO PLÁSTICO PARA LIXO 100L PRETO', 'Saco de Lixo 100L Premium Preto'],
+      ['Toalha interfolhada de papel 2 dobras', 'Papel Toalha Interfolhado Montana'],   // outra ordem
+      ['PANO DE CHÃO 100% algodão', 'Kit Pano 40x67 Alvejado c/ 4un'],                  // nome da loja
+      ['Lã de aço 25g', 'Esponja de Aço Nobre'],
+      ['FLANELA BRANCA PARA LIMPEZA', 'Pano Flanela Branca 28x38cm'],
+      ['VASSOURA DE NYLON COM CABO DE MADEIRA', 'Vassoura de Nylon'],                   // madeira é do cabo
+      ['REFIL PARA ESFREGAO MOP', 'Refil Mop Triangular Microfibra'],
+      ['DESENGRIPANTE SPRAY 300ML', 'Desengripante Spray 300ml'],
+      ['ÁGUA SANITÁRIA 1L', 'Água Sanitária 5L Clean Vale'],
+      ['ÁLCOOL EM GEL 70% 500ML', 'Álcool em Gel 70 Bactericida Flops 500ml'],        // não o acendedor
+      ['Álcool gel acendedor para churrasqueira', 'Álcool em Gel Acendedor Flops 5L']
+    ]) assert.equal(casar(idx, edital), produto, edital);
+  });
+
+  test('não casa o que só parece', () => {
+    for (const edital of ['Garfo de mesa (refeição); em aço inox', 'COPO DE VIDRO TRANSPARENTE 350ML',
+      'Papel Manteiga material: celulose vegetal', 'Folha A4 180g pct 100', 'Ácido acético 5%', 'Água mineral 500ml',
+      'Espéculo nasal infantil', 'Papel de presente']) {
+      assert.equal(casar(idx, edital), null, edital);
+    }
+  });
+});
+
 describe('vocabulário', () => {
   // Carrega o módulo num banco próprio, sem encostar no do servidor.
   process.env.BANCO = path.join(os.tmpdir(), `polvo-lic-voc-${process.pid}-${Date.now()}.db`);
@@ -385,7 +464,13 @@ describe('vocabulário', () => {
     }
     for (const o of ['Prestação de serviços contínuos de limpeza e conservação',
                      'Serviço de limpeza de caixas d’água e dedetização', 'Aquisição de combustíveis: gasolina e álcool',
-                     'Aquisição de café e açúcar', 'Aquisição de caminhão coletor compactador de lixo']) {
+                     'Aquisição de café e açúcar', 'Aquisição de caminhão coletor compactador de lixo',
+                     'REFEIÇÕES PRONTAS TIPO MARMITEX',
+                     'Aquisição de espéculo nasal infantil, descartável, espaçador valvulado',
+                     'Instrumental Médico Hospitalar (BALDE, BANDEJA E OUTROS)',
+                     'Fornecimento de medicamentos, desinfetantes e vacinas de uso veterinário',
+                     'Aquisição de sacolas plásticas personalizadas para a farmácia',
+                     'Cooktop elétrico, forno, caixa de gordura inox com cesto removível']) {
       assert.equal(objetoInteressa(o), false, o);
     }
   });
@@ -401,6 +486,7 @@ describe('vocabulário', () => {
     for (const i of ['Espéculo nasal infantil', 'Cerâmica para piso', 'Rodovia', 'Chave de fenda', 'Alface',
                      'Dipirona 500mg comprimido revestido, embalado em saco plástico',
                      'CREME DE LEITE. EMBALAGEM LONGA VIDA', 'Lençol de elástico branco', 'Copo de vidro 200 ml',
+                     'REFEIÇÃO PRONTA TIPO MARMITEX - 400 GRAMAS', 'Lâmpada - Laringoscópio, Tipo: LED',
                      'Bebida láctea sem álcool']) {
       assert.equal(itemNosso(i), false, i);
     }

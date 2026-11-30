@@ -45,7 +45,7 @@ catálogo passa a vir da Tray, que tem integração nativa com o Empresarius.
 | Ligar/desligar as calculadoras | `calculadoraAtiva` em `config.js` (hoje `false`). Desligadas: some tudo com `data-calculadora` (link novo para elas precisa do atributo), as páginas mandam para o catálogo e saem do `sitemap.xml` (entradas comentadas lá) |
 | Pop-up do cupom de 1ª compra | `assets/js/cupom.js` (valor/liga-desliga em `config.js`; rota `POST /api/cupom`) |
 | Orçamento enviado ao cliente (link público, cliente edita/aprova) | editor em `assets/js/admin.js` (`#editor-proposta`); página `orcamento.js`; rotas `/api/proposta/:token` e `/api/admin/orcamentos/:id/proposta` |
-| Robô de licitações (PNCP, aba "Licitações", aviso no WhatsApp) | `server/licitacoes.js` (filtro em `TIPOS`/`PALAVRAS_OBJETO`/`IGNORAR_OBJETO`); `npm run licitacoes`; roda todo dia pelo Agendador do Windows. Ver README "Licitações" |
+| Robô de licitações (PNCP, aviso no WhatsApp; a aba do painel existe mas a equipe não usa) | `server/licitacoes.js` (que compra entra: `TIPOS`/`PALAVRAS_OBJETO`/`IGNORAR_OBJETO`); "item nosso" = casa com produto da loja Tray, `server/catalogo-tray.js` (API pública `/web_api/products`); `npm run licitacoes`; roda todo dia 8h pelo Agendador do Windows. Ver README "Licitações" |
 | Rotas/validação/rate limit da API | `server/api.js` |
 | Auditoria do painel (quem fez o quê) | `registrar()` em `server/api.js` → tabela `auditoria` (`server/db.js`); rótulos em `ACAO` (`admin.js`). Ação admin nova que muda/exporta dado deve chamar `registrar()` |
 | Senha (scrypt), sessão, cookie | `server/auth.js` |

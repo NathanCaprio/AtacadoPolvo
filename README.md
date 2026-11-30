@@ -588,8 +588,19 @@ analisando, vamos participar, descartada, ganhamos, perdemos).
   canal principal (a equipe trabalha na Tray, não no painel): chegam **todas**
   as novas com item nosso, uma vez cada, 4 por mensagem, a que fecha antes
   primeiro, com link do edital e da disputa.
-- **Ajustar o filtro:** listas `TIPOS`, `PALAVRAS_OBJETO` e `IGNORAR_OBJETO`
-  no topo de `server/licitacoes.js` (testes em `server/licitacoes.test.js`).
+- **"Item nosso" = está na loja da Tray.** A cada busca o robô baixa o
+  catálogo pela API pública da vitrine (`/web_api/products`, ~1.100
+  produtos) e compara cada item do edital com os nomes (`server/catalogo-tray.js`:
+  1ª palavra igual, 2ª confirmando quando a 1ª é vaga como "papel" ou
+  "saco", nomes da loja como "Saco Alvejado" para pano de chão). Guarda qual
+  produto casou e uma cópia em `dados/catalogo-tray.json` para quando a Tray
+  estiver fora. Produto cadastrado na Tray passa a contar na busca seguinte,
+  inclusive para as licitações já achadas. Sem catálogo nenhum, vale a lista
+  de tipos (`TIPOS`).
+- **Ajustar o filtro:** que compra entra = `PALAVRAS_OBJETO`, `TIPOS` e
+  `IGNORAR_OBJETO` em `server/licitacoes.js`; como o item casa com o
+  produto = `FRASES`, `GENERICAS` e `FRACAS` em `server/catalogo-tray.js`
+  (testes em `server/licitacoes.test.js`).
 
 | Variável | Padrão | O que faz |
 |---|---|---|

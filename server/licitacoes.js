@@ -40,6 +40,7 @@
 'use strict';
 
 const { db } = require('./db');
+const catalogo = require('./catalogo-tray');
 
 const URL_PNCP = (process.env.PNCP_URL || 'https://pncp.gov.br/api').replace(/\/+$/, '');
 const URL_WHATS = process.env.LICITACOES_WHATS_URL || 'https://api.callmebot.com/whatsapp.php';
@@ -83,7 +84,7 @@ const TIPOS = [
   'lenco (de papel|umedecido)',
   // Descartáveis e embalagens
   'copos? (descartave|plastico|de papel|termico)', 'pratos? descartave', 'talher',
-  '(garfos?|facas?|colher(es)?) descartave', 'canudo', 'marmit', 'potes? (descartave|plastico)',
+  '(garfos?|facas?|colher(es)?) descartave', 'canudo', 'marmit(a|ex)s? (descartave|de aluminio|aluminio|isopor|plastic)','potes? (descartave|plastico)',
   'embalage(m|ns) (descartave|aluminio|isopor|plastica)', 'filme (pvc|plastico)', 'papel aluminio',
   'mexedor', 'bandeja (descartavel|isopor)',
   // Sacos e sacolas
@@ -119,7 +120,7 @@ const TIPOS = [
   ['cafe\\b', false], ['acucar', false], ['adocante', false], ['cha\\b', false],
   ['filtro (de |para )?cafe', false], ['papel (a4|sulfite|oficio)', false], ['caneta', false],
   ['grampeador', false], ['bobina', false], ['fita adesiva', false], ['pilha', false],
-  ['lampada', false], ['caixa organizadora', false]
+  ['lampadas? (de )?(led|fluorescente|incandescente|tubular|bulbo|halogena)', false],['caixa organizadora', false]
 ].map(t => Array.isArray(t) ? { re: t[0], objeto: t[1] } : { re: t, objeto: true });
 
 const RE_ITEM = new RegExp(`\\b(${TIPOS.map(t => t.re).join('|')})`);
@@ -139,7 +140,13 @@ const IGNORAR_OBJETO = new RegExp('\\b(' + [
   'coleta de (lixo|residuos)', 'locacao', 'manutencao predial', 'agricultura familiar',
   'combustive(l|is)', 'caminh(ao|oes)', 'veiculos?', 'compactador', 'execucao de servicos?',
   'hidrojateamento', 'pintura', 'engenharia', 'arquitetura', 'concessao', 'permissao (ou concessao )?de uso',
-  'nao alcoolic'
+  'nao alcoolic',
+  // Saúde, veterinária e cozinha industrial: "descartável", "balde" e "cesto"
+  // aparecem, mas é instrumental médico, remédio ou eletrodoméstico.
+  'instrumental', 'material (medico )?hospitalar', 'medico hospitalar', 'especulo', 'laringoscop',
+  'veterinari', 'medicamentos?', 'refeic(ao|oes)', 'cooktop', 'refrigerador', 'eletrodomestic',
+  // Brinde com a marca do órgão (camiseta, sacola impressa): não é o nosso negócio.
+  'camisetas?', 'personalizad'
 ].join('|') + ')');
 
 /** A compra tem cara de produto que vendemos? */
@@ -204,7 +211,14 @@ async function comprasAbertas(modalidade) {
   return compras;
 }
 
-async function itensDa(c) {
+/* Item é nosso se casa com um produto da loja na Tray (server/catalogo-tray.js);
+   "produto" guarda qual. Sem catálogo (Tray fora e sem cópia), vale a lista
+   TIPOS — melhor um palpite que nenhum aviso.                            */
+const classificador = idx => idx
+  ? descricao => { const produto = catalogo.casar(idx, descricao); return { nosso: !!produto, produto }; }
+  : descricao => ({ nosso: itemNosso(descricao), produto: null });
+
+async function itensDa(c, classificar) {
   const itens = [];
   for (let pagina = 1; pagina <= 10; pagina++) {
     const r = await pedirPncp(`/pncp/v1/orgaos/${c.orgaoEntidade.cnpj}/compras/${c.anoCompra}/` +
@@ -219,10 +233,24 @@ async function itensDa(c) {
     quantidade: i.quantidade ?? null,
     unidade: String(i.unidadeMedida || '').slice(0, 30),
     valor: i.valorUnitarioEstimado ?? null,
-    nosso: itemNosso(i.descricao),
+    ...classificar(i.descricao),
     meEpp: BENEFICIO_ME_EPP.has(Number(i.tipoBeneficio)) ||
            /exclusiva|cota reservada/i.test(i.tipoBeneficioNome || '')
   }));
+}
+
+/* Reclassifica os itens já gravados das compras abertas: produto novo na loja
+   (ou regra nova de comparação) vale também para o que já foi achado, sem
+   pedir nada ao PNCP. Uma que passa a ter item nosso e ainda não foi avisada
+   entra no próximo aviso.                                                 */
+function reclassificar(classificar) {
+  const abertas = db.prepare(`SELECT id, itens FROM licitacoes WHERE itens IS NOT NULL AND encerramento > ?`)
+    .all(agoraBrasilia());
+  const salvar = db.prepare('UPDATE licitacoes SET itens = ?, itens_nossos = ? WHERE id = ?');
+  for (const l of abertas) {
+    const itens = JSON.parse(l.itens).map(i => ({ ...i, ...classificar(i.descricao) }));
+    salvar.run(JSON.stringify(itens), itens.filter(i => i.nosso).length, l.id);
+  }
 }
 
 /* ---- Rodada ---------------------------------------------------------------- */
@@ -265,6 +293,9 @@ async function rodar(avisar) {
     }
     if (falhas.length === MODALIDADES.length) throw new Error(falhas[0]);
 
+    const idx = await catalogo.carregar();
+    const classificar = classificador(idx);
+
     const existente = db.prepare('SELECT id, atualizado_pncp FROM licitacoes WHERE id_pncp = ?');
     let novas = 0;
     let falhasItens = 0;
@@ -276,13 +307,14 @@ async function rodar(avisar) {
       let itens = null;
       try {
         await esperar(PAUSA_MS);
-        itens = await itensDa(c);
+        itens = await itensDa(c, classificar);
       } catch {
         falhasItens++;                                             // tenta de novo na próxima rodada
       }
       gravar(c, itens, itens ? versao : '');
       if (!antes) novas++;
     }
+    reclassificar(classificar);
 
     const avisadas = avisar ? await avisarNovas() : 0;
     const segundos = Math.round((Date.now() - inicio) / 1000);
@@ -290,9 +322,11 @@ async function rodar(avisar) {
                 candidatas = ?, novas = ?, avisadas = ?, mensagem = ? WHERE id = ?`)
       .run(lidas, candidatas.size, novas, avisadas, [
         falhas.length ? `${falhas.length} modalidade(s) não leram: ${falhas[0]}` : '',
-        falhasItens ? `${falhasItens} compra(s) sem itens; tenta de novo na próxima` : ''
+        falhasItens ? `${falhasItens} compra(s) sem itens; tenta de novo na próxima` : '',
+        !idx ? 'sem catálogo da Tray: itens pela lista de tipos'
+          : idx.origem === 'copia' ? 'Tray fora: catálogo da última cópia' : ''
       ].filter(Boolean).join(' · ') || null, idBusca);
-    return { lidas, candidatas: candidatas.size, novas, avisadas, segundos };
+    return { lidas, candidatas: candidatas.size, novas, avisadas, segundos, produtos: idx ? idx.total : 0 };
   } catch (e) {
     db.prepare(`UPDATE licitacoes_buscas SET fim = datetime('now'), situacao = 'erro', mensagem = ?
                 WHERE id = ?`).run(String(e.message).slice(0, 300), idBusca);
@@ -524,7 +558,7 @@ async function principal() {
   }
   console.log(`Buscando compras públicas abertas no ${UF} (PNCP)...`);
   const r = await buscar({ avisar: !args.includes('--sem-aviso') });
-  console.log(`${r.lidas} compras abertas lidas, ${r.candidatas} de limpeza, ${r.novas} novas, ` +
+  console.log(`${r.lidas} compras abertas lidas, ${r.candidatas} de limpeza, ${r.novas} novas, ${r.produtos} produtos da loja comparados, ` +
     `${r.avisadas} mandadas no WhatsApp (${r.segundos}s).`);
   const abertas = listar().filter(l => l.aberta && l.itens_nossos > 0 && l.situacao === 'nova');
   for (const l of abertas.slice(0, 15)) {
