@@ -135,6 +135,9 @@
       <button role="tab" id="aba-clientes" aria-selected="false" aria-controls="painel-clientes">
         Clientes
       </button>
+      <button role="tab" id="aba-licitacoes" aria-selected="false" aria-controls="painel-licitacoes">
+        Licitações <span class="contador" id="cont-licitacoes" hidden></span>
+      </button>
       <button role="tab" id="aba-erp" aria-selected="false" aria-controls="painel-erp">
         Catálogo (ERP)
       </button>
@@ -228,6 +231,43 @@
             </tr>
           </thead>
           <tbody id="linhas"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ---------- LICITAÇÕES ---------- -->
+    <section id="painel-licitacoes" role="tabpanel" aria-labelledby="aba-licitacoes" hidden>
+      <p class="lead u-fs-092rem u-mb-18">
+        Compras públicas com proposta aberta no PNCP (prefeituras, estado e
+        União) que têm cara de produto que vendemos. "Itens nossos" conta os
+        itens que batem com o que vendemos; "ME/EPP" são os itens que só
+        micro e pequena empresa disputa. A disputa acontece no portal do
+        órgão (link "Disputa"): lá é preciso ter cadastro e certidões em dia.
+      </p>
+      <div class="barra-acoes">
+        <button class="btn btn--primary btn--sm" id="lic-buscar" type="button">Buscar agora</button>
+        <label for="lic-filtro" class="sr-only">Mostrar</label>
+        <select class="input u-mw-320" id="lic-filtro">
+          <option value="tratar">Abertas para tratar</option>
+          <option value="participar">Vamos participar / resultado</option>
+          <option value="todas">Todas (inclui fechadas e descartadas)</option>
+        </select>
+        <label class="prod-filtro"><input type="checkbox" id="lic-so-nossos" checked> Só com itens nossos</label>
+        <button class="btn btn--ghost btn--sm" id="lic-whats" type="button">Resumo no WhatsApp</button>
+      </div>
+      <p class="lic-situacao" id="lic-situacao" role="status"></p>
+      <div class="tabela-wrap">
+        <table class="tabela">
+          <thead>
+            <tr>
+              <th>Órgão e objeto</th>
+              <th>Itens</th>
+              <th>Propostas até</th>
+              <th>Situação</th>
+              <th class="u-ta-right">Links</th>
+            </tr>
+          </thead>
+          <tbody id="linhas-licitacoes"></tbody>
         </table>
       </div>
     </section>

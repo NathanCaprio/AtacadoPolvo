@@ -191,6 +191,51 @@ db.exec(`
     ip          TEXT
   );
   CREATE INDEX IF NOT EXISTS idx_auditoria_quando ON auditoria(quando);
+
+  -- Compras públicas abertas achadas pelo robô (server/licitacoes.js, fonte
+  -- PNCP). Os campos do PNCP são regravados a cada rodada (retificação de
+  -- edital muda prazo); situacao e avisada são nossos e nunca são zerados.
+  -- Datas do PNCP ficam como vêm: hora de Brasília, sem fuso.
+  CREATE TABLE IF NOT EXISTS licitacoes (
+    id              INTEGER PRIMARY KEY,
+    id_pncp         TEXT NOT NULL UNIQUE,     -- numeroControlePNCP
+    orgao           TEXT NOT NULL DEFAULT '',
+    unidade         TEXT NOT NULL DEFAULT '',
+    municipio       TEXT NOT NULL DEFAULT '',
+    uf              TEXT NOT NULL DEFAULT '',
+    modalidade      TEXT NOT NULL DEFAULT '',
+    numero          TEXT NOT NULL DEFAULT '',
+    objeto          TEXT NOT NULL DEFAULT '',
+    valor_estimado  REAL,
+    srp             INTEGER NOT NULL DEFAULT 0,  -- registro de preços
+    abertura        TEXT,
+    encerramento    TEXT,
+    link_pncp       TEXT NOT NULL DEFAULT '',
+    link_origem     TEXT,                     -- portal onde a disputa acontece
+    itens           TEXT,                     -- JSON; NULL = itens ainda não lidos
+    total_itens     INTEGER,
+    itens_nossos    INTEGER,                  -- itens que vendemos (TIPOS)
+    itens_me_epp    INTEGER,                  -- exclusivos ou cota reservada ME/EPP
+    atualizado_pncp TEXT NOT NULL DEFAULT '', -- versão do PNCP; vazio = reler itens
+    situacao        TEXT NOT NULL DEFAULT 'nova'
+                    CHECK (situacao IN ('nova','analisando','participar','descartada','ganha','perdida')),
+    avisada         INTEGER NOT NULL DEFAULT 0,  -- 1 = já foi no WhatsApp
+    achada_em       TEXT NOT NULL DEFAULT (datetime('now')),
+    atualizada_em   TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_licitacoes_encerramento ON licitacoes(encerramento);
+
+  CREATE TABLE IF NOT EXISTS licitacoes_buscas (
+    id         INTEGER PRIMARY KEY,
+    inicio     TEXT NOT NULL DEFAULT (datetime('now')),
+    fim        TEXT,
+    situacao   TEXT NOT NULL DEFAULT 'rodando' CHECK (situacao IN ('rodando','ok','erro')),
+    lidas      INTEGER,                       -- compras abertas lidas no PNCP
+    candidatas INTEGER,                       -- com cara de limpeza
+    novas      INTEGER,
+    avisadas   INTEGER,
+    mensagem   TEXT
+  );
 `);
 
 /* Registro de auditoria. adminEmail 'terminal' = comando do server/cli.js. */

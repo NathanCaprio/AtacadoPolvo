@@ -565,6 +565,38 @@ liga cada item da calculadora de consumo a um produto real. Detalhes e decisões
 | `ERP_INTERVALO_HORAS` | `12` | horas entre as sincronizações |
 | `ERP_AUTO` | ligado | `0` = só sincroniza pelo botão do painel |
 
+### Licitações (robô de compras públicas)
+
+`server/licitacoes.js` lê no PNCP (API pública, sem login) as compras com
+proposta aberta no RS: pregão, dispensa e concorrência. Fica com as que têm
+cara de produto de limpeza no objeto, descarta serviço (dedetização, mão de
+obra, caixa d'água), abre os itens e conta quantos são coisa que vendemos e
+quantos são reservados a ME/EPP. Grava na tabela `licitacoes` e mostra na
+aba **Licitações** do painel, onde cada uma ganha uma situação (nova,
+analisando, vamos participar, descartada, ganhamos, perdemos).
+
+- **Rodar:** `npm run licitacoes` (busca e avisa), `-- --sem-aviso`,
+  `-- --teste-whats`. No painel, botão "Buscar agora".
+- **Todo dia:** tarefa "Atacado Polvo - Licitacoes" no Agendador de Tarefas
+  do Windows (8h, roda assim que o PC liga se perdeu o horário). Com o
+  servidor no ar 24 h, `LICITACOES_AUTO=1` faz o próprio servidor buscar.
+  Prazo de pregão é de 8 dias úteis e o de dispensa, 3: por isso diário.
+- **WhatsApp:** pelo [CallMeBot](https://www.callmebot.com/blog/free-api-whatsapp-messages/)
+  (grátis). Cada número manda uma vez "I allow callmebot to send me
+  messages" para o contato do CallMeBot, recebe a chave e entra no `.env`
+  como `LICITACOES_WHATS=5551999990000:chave` (vírgula entre vários). Só
+  chegam as novas com item nosso, uma vez cada. Sem isso, o botão "Resumo no
+  WhatsApp" do painel abre o WhatsApp com o texto pronto.
+- **Ajustar o filtro:** listas `TIPOS`, `PALAVRAS_OBJETO` e `IGNORAR_OBJETO`
+  no topo de `server/licitacoes.js` (testes em `server/licitacoes.test.js`).
+
+| Variável | Padrão | O que faz |
+|---|---|---|
+| `LICITACOES_UF` | `RS` | UF buscada |
+| `LICITACOES_AUTO` | desligado | `1` = o servidor busca sozinho |
+| `LICITACOES_INTERVALO_HORAS` | `24` | horas entre as buscas automáticas |
+| `LICITACOES_WHATS` | — | `fone:chave` do CallMeBot |
+
 ### Testes
 
 ```bash

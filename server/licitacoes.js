@@ -1,0 +1,502 @@
+/* =========================================================================
+   Robô de licitações — compras públicas abertas que o Polvo pode vender.
+
+   Fonte única: o PNCP (Portal Nacional de Contratações Públicas). Pela Lei
+   14.133 todo órgão publica lá a compra, mesmo quando a disputa roda em
+   outro portal (Portal de Compras Públicas, Pregão Banrisul, Compras RS...).
+   A API de consulta é pública, sem login: https://pncp.gov.br/api/consulta
+
+   Como funciona uma rodada:
+   1. Lê todas as compras com proposta aberta na UF (pregão, dispensa,
+      concorrência), página a página.
+   2. Fica com as que têm cara de produto de limpeza no objeto (TIPOS e
+      PALAVRAS_OBJETO) e descarta serviço (IGNORAR_OBJETO: dedetização,
+      mão de obra, caixa d'água...).
+   3. Abre os itens de cada uma e conta quantos são coisa que vendemos e
+      quantos são reservados a ME/EPP (exclusivo ou cota reservada).
+   4. Grava em licitacoes (server/db.js) sem perder a situação que o painel
+      deu; manda no WhatsApp as novas que têm item nosso.
+
+   Onde mexer:
+       TIPOS            o que vendemos (um item conta como "nosso" se casar)
+       PALAVRAS_OBJETO  palavras do objeto que puxam a compra para análise
+       IGNORAR_OBJETO   o que nunca interessa (serviço)
+
+   Variáveis:
+       LICITACOES_UF              UF (RS)
+       LICITACOES_AUTO=1          o servidor busca sozinho (sem isso, só pelo
+                                  botão do painel ou npm run licitacoes)
+       LICITACOES_INTERVALO_HORAS de quanto em quanto tempo (24)
+       LICITACOES_WHATS           fone:chave do CallMeBot, vírgula entre
+                                  vários (5551999990000:123456)
+       PNCP_URL, LICITACOES_WHATS_URL, LICITACOES_PAUSA_MS   para os testes
+
+   Uso no terminal:
+       npm run licitacoes                     busca e avisa no WhatsApp
+       npm run licitacoes -- --sem-aviso      busca sem mandar nada
+       npm run licitacoes -- --teste-whats    só manda uma mensagem de teste
+   ========================================================================= */
+
+'use strict';
+
+const { db } = require('./db');
+
+const URL_PNCP = (process.env.PNCP_URL || 'https://pncp.gov.br/api').replace(/\/+$/, '');
+const URL_WHATS = process.env.LICITACOES_WHATS_URL || 'https://api.callmebot.com/whatsapp.php';
+const UF = String(process.env.LICITACOES_UF || 'RS').toUpperCase();
+const PAUSA_MS = Number(process.env.LICITACOES_PAUSA_MS ?? 500);   // gentileza com o PNCP
+const POR_PAGINA = 50;
+
+// 6 pregão eletrônico, 8 dispensa, 7 pregão presencial, 4 concorrência eletrônica.
+const MODALIDADES = [6, 8, 7, 4];
+
+// Rodada que ficou "rodando" porque o processo caiu no meio. Só as de mais de
+// 1 h: o servidor e o npm run licitacoes podem estar rodando ao mesmo tempo.
+db.prepare(`UPDATE licitacoes_buscas SET situacao = 'erro', mensagem = 'interrompida (o processo parou no meio)'
+             WHERE situacao = 'rodando' AND inicio < datetime('now', '-1 hour')`).run();
+
+// Reservado a ME/EPP no PNCP: 1 = participação exclusiva, 3 = cota reservada.
+const BENEFICIO_ME_EPP = new Set([1, 3]);
+
+/* ---- Vocabulário ------------------------------------------------------------
+   Tudo comparado depois de normalizar(): minúsculo, sem acento, só letras e
+   números separados por um espaço ("D'ÁGUA" vira "d agua").              */
+
+const normalizar = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '')
+  .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+/* O que vendemos, pelos grupos do ERP (GRUPOS em server/erp.js). Cada linha é
+   um trecho de regex. objeto: false = conta como item nosso, mas sozinho no
+   objeto não puxa a compra (café, caneta e pilha trariam muita compra que
+   não é de limpeza). Sem \b no fim o trecho vale como prefixo ("vassour"
+   pega vassoura e vassourão); palavra curta leva \b para "cera" não pegar
+   "cerâmica" nem "rodo" pegar "rodovia".                                 */
+const TIPOS = [
+  // Limpeza e lavanderia
+  'detergente', 'desinfetante', 'agua sanitaria', 'alvejante', 'cloro\\b', 'hipoclorito',
+  'limpador', 'limpa (vidros?|aluminio|pisos?|inox|forno|porcelanato|azulejos?|pedras?)',
+  'multi ?uso', 'desengordurante', 'desincrustante', 'saponaceo', 'sapolio', 'cera\\b',
+  'lustra moveis', 'removedor', 'creolina', '(?<!sem )alcool\\b', 'sabao', 'lava (roupas?|loucas?)',
+  'amaciante', 'tira manchas', 'sanitizante', 'quaternario', 'neutralizador',
+  // Papéis
+  'papel (higienico|toalha|interfolha)', 'toalha (de papel|interfolha|bobina)', 'guardanapo',
+  'lenco (de papel|umedecido)',
+  // Descartáveis e embalagens
+  'copos? (descartave|plastico|de papel|termico)', 'pratos? descartave', 'talher',
+  '(garfos?|facas?|colher(es)?) descartave', 'canudo', 'marmit', 'potes? (descartave|plastico)',
+  'embalage(m|ns) (descartave|aluminio|isopor|plastica)', 'filme (pvc|plastico)', 'papel aluminio',
+  'mexedor', 'bandeja (descartavel|isopor)',
+  // Sacos e sacolas
+  'sacos? (de |para )?lixo', 'sacos? (plastico|alvejado|de rafia|para residuo)', 'sacola',
+  // Como o catálogo do governo escreve (CATMAT: "SACO, MATERIAL:POLIETILENO...",
+  // "TOALHA PAPEL", "COPO 200ML"): só como item, porque no objeto são vagos.
+  ['sacos?\\b', false], ['copos?\\b(?! (de |em )?(vidro|aco|inox|porcelana|ceramica|vidro))', false],
+  ['toalha (de )?papel', false], ['filtro de papel', false], ['estopa', false],
+  ['(garfos?|facas?|colher(es)?) (plastic|descartave)', false],
+  ['pratos? (plastico|isopor|de papel)', false], ['oleo de peroba', false],
+  ['lustra(dor)? (de )?moveis', false], ['desengraxante', false], ['lenco\\b', false],
+  ['(prendedor|pregador)(es)? de roupa', false], ['porta ?toalha', false], ['repelente', false],
+  ['naftalina', false], ['anti ?mofo', false], ['galao', false], ['kit (de )?limpeza', false],
+  ['contain?er de lixo', false],
+  // Vassouras, baldes, lixeiras
+  'vassour', 'rodos?\\b', 'pa (de lixo|coletora|plastica)', 'esfregao', 'escovao', 'desentupidor',
+  'mops?\\b', 'refil (mop|para mop)', 'baldes?\\b', 'bacias?\\b', 'cestos?\\b', 'lixeira',
+  'coletor(es)? (de lixo|seletivo|de residuos)',
+  // Panos e esponjas
+  'panos?\\b', 'flanela', 'perfex', 'microfibra', 'esponja', 'fibra (de limpeza|abrasiva|limpeza)',
+  '(la|palha) de aco',
+  // Higiene, sanitários, aromatizantes
+  'sabonete', 'alcool (em )?gel', 'pastilha sanitaria', 'bloco sanitario', 'desodorizador',
+  'aromatizante', 'odorizador', 'purificador de ar', 'neutralizador de odor',
+  // Dispensers
+  'dispens(er|ador)', 'pulverizador', 'borrifador', 'saboneteira', 'porta (papel|copos?)',
+  'toalheiro',
+  // EPI, inseticida, piscina
+  'inseticida', 'algicida', 'clarificante',
+  // Só como item (sozinhos no objeto não puxam a compra)
+  ['luvas?', false], ['mascara descartavel', false], ['avental', false], ['touca', false],
+  ['shampoo', false], ['creme dental', false], ['escova', false], ['frasco', false],
+  ['cafe\\b', false], ['acucar', false], ['adocante', false], ['cha\\b', false],
+  ['filtro (de |para )?cafe', false], ['papel (a4|sulfite|oficio)', false], ['caneta', false],
+  ['grampeador', false], ['bobina', false], ['fita adesiva', false], ['pilha', false],
+  ['lampada', false], ['caixa organizadora', false]
+].map(t => Array.isArray(t) ? { re: t[0], objeto: t[1] } : { re: t, objeto: true });
+
+const RE_ITEM = new RegExp(`\\b(${TIPOS.map(t => t.re).join('|')})`);
+
+// Palavras genéricas do objeto que puxam a compra, além dos TIPOS.
+const PALAVRAS_OBJETO = [
+  'limpeza', 'higiene', 'higienizacao', 'saneantes?', 'descartave(l|is)', 'copa e cozinha',
+  'copa\\b', 'zeladoria', 'lavanderia'
+];
+const RE_OBJETO = new RegExp(`\\b(${PALAVRAS_OBJETO.concat(TIPOS.filter(t => t.objeto).map(t => t.re)).join('|')})`);
+
+// Serviço, nunca produto. Vence o RE_OBJETO.
+const IGNORAR_OBJETO = new RegExp('\\b(' + [
+  'servicos? (continuos? )?de (limpeza|higienizacao|conservacao|dedetizacao|lavanderia|coleta|zeladoria|copeiragem)',
+  'prestacao de servicos?', 'mao de obra', 'postos? de trabalho', 'dedetiza', 'desinset',
+  'desratiza', 'descupiniza', 'caixas? d agua', 'limpeza (urbana|de vias|de terrenos?|de fossas?|de bocas?)',
+  'coleta de (lixo|residuos)', 'locacao', 'manutencao predial', 'agricultura familiar',
+  'combustive(l|is)', 'caminh(ao|oes)', 'veiculos?', 'compactador', 'execucao de servicos?',
+  'hidrojateamento', 'pintura', 'engenharia', 'arquitetura', 'concessao', 'permissao (ou concessao )?de uso',
+  'nao alcoolic'
+].join('|') + ')');
+
+/** A compra tem cara de produto que vendemos? */
+function objetoInteressa(objeto) {
+  const t = normalizar(objeto);
+  return RE_OBJETO.test(t) && !IGNORAR_OBJETO.test(t);
+}
+
+/* Item é "nosso" se um TIPO aparece nas 5 primeiras palavras da descrição:
+   "PAPEL A4", "PAR DE LUVA PARA LIMPEZA" e "KIT MOP GIRATÓRIO" sim;
+   "ESPÉCULO NASAL..." e "CREME DE LEITE. EMBALAGEM COM 200 G" não — o resto
+   da descrição é especificação e engana. Antes, tira o prefixo de
+   lote/item/código ("LOTE 21 - ", "Código GHC: 3707 Especificação: ").   */
+const PREFIXO_ITEM = /^((lote|item|grupo|cod(igo)?( [a-z]+)?) )?\d+[a-z]?( especificacao)? /;
+const itemNosso = descricao => RE_ITEM.test(
+  normalizar(descricao).replace(PREFIXO_ITEM, '').split(' ').slice(0, 5).join(' '));
+
+/* ---- PNCP ---------------------------------------------------------------- */
+
+const esperar = ms => new Promise(ok => setTimeout(ok, ms));
+
+/** GET com 4 tentativas. 204 = consulta sem resultado (o PNCP não manda []).
+    429 = pedidos demais: espera o Retry-After (ou 20 s, 40 s, 60 s). */
+async function pedirPncp(caminho) {
+  let ultimo;
+  for (let tentativa = 1; tentativa <= 4; tentativa++) {
+    let espera = PAUSA_MS * 5 * tentativa;
+    try {
+      const r = await fetch(URL_PNCP + caminho, {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(45 * 1000)
+      });
+      if (r.status === 204) return null;
+      if (r.ok) return await r.json();
+      ultimo = new Error(`PNCP respondeu ${r.status} em ${caminho.split('?')[0]}`);
+      if (r.status === 429) {
+        const pedido = Number(r.headers.get('retry-after'));
+        espera = Math.min(pedido > 0 ? pedido * 1000 : PAUSA_MS * 66 * tentativa, 120 * 1000);
+      } else if (r.status < 500) break;                       // erro nosso: tentar de novo não ajuda
+    } catch (e) {
+      ultimo = new Error(`PNCP fora do ar (${e.name === 'TimeoutError' ? 'demorou demais' : e.message})`);
+    }
+    if (tentativa < 4) await esperar(espera);
+  }
+  throw ultimo;
+}
+
+const aaaammdd = d => d.toISOString().slice(0, 10).replace(/-/g, '');
+
+/** Todas as compras com proposta aberta na UF, numa modalidade. */
+async function comprasAbertas(modalidade) {
+  const ate = aaaammdd(new Date(Date.now() + 180 * 864e5));
+  const compras = [];
+  for (let pagina = 1; pagina <= 200; pagina++) {
+    const r = await pedirPncp(`/consulta/v1/contratacoes/proposta?dataFinal=${ate}` +
+      `&codigoModalidadeContratacao=${modalidade}&uf=${UF}&pagina=${pagina}&tamanhoPagina=${POR_PAGINA}`);
+    if (!r || !Array.isArray(r.data)) break;
+    compras.push(...r.data);
+    if (pagina >= (r.totalPaginas || 1)) break;
+    await esperar(PAUSA_MS);
+  }
+  return compras;
+}
+
+async function itensDa(c) {
+  const itens = [];
+  for (let pagina = 1; pagina <= 10; pagina++) {
+    const r = await pedirPncp(`/pncp/v1/orgaos/${c.orgaoEntidade.cnpj}/compras/${c.anoCompra}/` +
+      `${c.sequencialCompra}/itens?pagina=${pagina}&tamanhoPagina=500`);
+    if (!Array.isArray(r) || !r.length) break;
+    itens.push(...r);
+    if (r.length < 500) break;
+  }
+  return itens.map(i => ({
+    n: i.numeroItem,
+    descricao: String(i.descricao || '').replace(/\s+/g, ' ').trim().slice(0, 200),
+    quantidade: i.quantidade ?? null,
+    unidade: String(i.unidadeMedida || '').slice(0, 30),
+    valor: i.valorUnitarioEstimado ?? null,
+    nosso: itemNosso(i.descricao),
+    meEpp: BENEFICIO_ME_EPP.has(Number(i.tipoBeneficio)) ||
+           /exclusiva|cota reservada/i.test(i.tipoBeneficioNome || '')
+  }));
+}
+
+/* ---- Rodada ---------------------------------------------------------------- */
+
+// Hora de Brasília no mesmo formato do PNCP ("2026-12-10T08:30:00"). O Brasil
+// não tem mais horário de verão, então -3 h fixo.
+const agoraBrasilia = () => new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 19);
+
+const linkPncp = c => `https://pncp.gov.br/app/editais/${c.orgaoEntidade.cnpj}/${c.anoCompra}/${c.sequencialCompra}`;
+
+let emAndamento = null;
+
+/** Uma rodada inteira. Uma por vez: se já tem uma rodando, devolve a mesma. */
+function buscar({ avisar = true } = {}) {
+  if (!emAndamento) {
+    emAndamento = rodar(avisar).finally(() => { emAndamento = null; });
+  }
+  return emAndamento;
+}
+
+async function rodar(avisar) {
+  const inicio = Date.now();
+  const { lastInsertRowid: idBusca } = db.prepare('INSERT INTO licitacoes_buscas DEFAULT VALUES').run();
+  try {
+    let lidas = 0;
+    const candidatas = new Map();
+    const falhas = [];
+    for (const m of MODALIDADES) {
+      let compras;
+      try {
+        compras = await comprasAbertas(m);
+      } catch (e) {
+        falhas.push(e.message);          // uma modalidade fora não joga fora as outras
+        continue;
+      }
+      lidas += compras.length;
+      for (const c of compras) {
+        if (c.numeroControlePNCP && objetoInteressa(c.objetoCompra)) candidatas.set(c.numeroControlePNCP, c);
+      }
+    }
+    if (falhas.length === MODALIDADES.length) throw new Error(falhas[0]);
+
+    const existente = db.prepare('SELECT id, atualizado_pncp FROM licitacoes WHERE id_pncp = ?');
+    let novas = 0;
+    let falhasItens = 0;
+    for (const c of candidatas.values()) {
+      const antes = existente.get(c.numeroControlePNCP);
+      const versao = c.dataAtualizacaoGlobal || c.dataAtualizacao || '';
+      if (antes && antes.atualizado_pncp === versao) continue;    // nada mudou: nem abre os itens
+
+      let itens = null;
+      try {
+        await esperar(PAUSA_MS);
+        itens = await itensDa(c);
+      } catch {
+        falhasItens++;                                             // tenta de novo na próxima rodada
+      }
+      gravar(c, itens, itens ? versao : '');
+      if (!antes) novas++;
+    }
+
+    const avisadas = avisar ? await avisarNovas() : 0;
+    const segundos = Math.round((Date.now() - inicio) / 1000);
+    db.prepare(`UPDATE licitacoes_buscas SET fim = datetime('now'), situacao = 'ok', lidas = ?,
+                candidatas = ?, novas = ?, avisadas = ?, mensagem = ? WHERE id = ?`)
+      .run(lidas, candidatas.size, novas, avisadas, [
+        falhas.length ? `${falhas.length} modalidade(s) não leram: ${falhas[0]}` : '',
+        falhasItens ? `${falhasItens} compra(s) sem itens; tenta de novo na próxima` : ''
+      ].filter(Boolean).join(' · ') || null, idBusca);
+    return { lidas, candidatas: candidatas.size, novas, avisadas, segundos };
+  } catch (e) {
+    db.prepare(`UPDATE licitacoes_buscas SET fim = datetime('now'), situacao = 'erro', mensagem = ?
+                WHERE id = ?`).run(String(e.message).slice(0, 300), idBusca);
+    throw e;
+  }
+}
+
+/* Insere ou atualiza o que vem do PNCP. situacao e avisada são do painel e
+   do aviso: uma retificação do edital não pode zerar o que já foi tratado. */
+function gravar(c, itens, versao) {
+  const conta = f => itens ? itens.filter(f).length : null;
+  db.prepare(`
+    INSERT INTO licitacoes (id_pncp, orgao, unidade, municipio, uf, modalidade, numero, objeto,
+                            valor_estimado, srp, abertura, encerramento, link_pncp, link_origem,
+                            itens, total_itens, itens_nossos, itens_me_epp, atualizado_pncp)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (id_pncp) DO UPDATE SET
+      orgao = excluded.orgao, unidade = excluded.unidade, municipio = excluded.municipio,
+      modalidade = excluded.modalidade, numero = excluded.numero, objeto = excluded.objeto,
+      valor_estimado = excluded.valor_estimado, srp = excluded.srp, abertura = excluded.abertura,
+      encerramento = excluded.encerramento, link_origem = excluded.link_origem,
+      itens = COALESCE(excluded.itens, licitacoes.itens),
+      total_itens = COALESCE(excluded.total_itens, licitacoes.total_itens),
+      itens_nossos = COALESCE(excluded.itens_nossos, licitacoes.itens_nossos),
+      itens_me_epp = COALESCE(excluded.itens_me_epp, licitacoes.itens_me_epp),
+      atualizado_pncp = excluded.atualizado_pncp, atualizada_em = datetime('now')
+  `).run(
+    c.numeroControlePNCP,
+    String(c.orgaoEntidade?.razaoSocial || '').slice(0, 200),
+    String(c.unidadeOrgao?.nomeUnidade || '').slice(0, 200),
+    String(c.unidadeOrgao?.municipioNome || '').slice(0, 100),
+    String(c.unidadeOrgao?.ufSigla || UF).slice(0, 2),
+    String(c.modalidadeNome || '').slice(0, 60),
+    String(c.numeroCompra || '').slice(0, 40),
+    String(c.objetoCompra || '').replace(/\s+/g, ' ').trim().slice(0, 1000),
+    typeof c.valorTotalEstimado === 'number' ? c.valorTotalEstimado : null,
+    c.srp ? 1 : 0,
+    c.dataAberturaProposta || null,
+    c.dataEncerramentoProposta || null,
+    linkPncp(c),
+    /^https?:\/\//.test(c.linkSistemaOrigem || '') ? c.linkSistemaOrigem.slice(0, 500) : null,
+    itens ? JSON.stringify(itens) : null,
+    itens ? itens.length : null,
+    conta(i => i.nosso),
+    conta(i => i.meEpp),
+    versao
+  );
+}
+
+/* ---- WhatsApp (CallMeBot) ---------------------------------------------------
+   Grátis, sem conta de empresa no Meta: cada número libera o envio uma vez
+   mandando "I allow callmebot to send me messages" para o contato do
+   CallMeBot e recebe uma chave (apikey). Só chega no próprio número de quem
+   liberou — serve para avisar a equipe, não para falar com cliente.      */
+
+function destinos() {
+  return String(process.env.LICITACOES_WHATS || '').split(',')
+    .map(s => s.trim().split(':')).filter(([fone, chave]) => /^\d{10,15}$/.test(fone || '') && chave)
+    .map(([fone, chave]) => ({ fone, chave }));
+}
+
+async function mandarWhats(texto) {
+  const lista = destinos();
+  if (!lista.length) return false;
+  let algum = false;
+  for (const { fone, chave } of lista) {
+    try {
+      const url = `${URL_WHATS}?phone=${fone}&text=${encodeURIComponent(texto)}&apikey=${encodeURIComponent(chave)}`;
+      const r = await fetch(url, { signal: AbortSignal.timeout(30 * 1000) });
+      if (r.ok) algum = true;
+      else console.warn(`[licitacoes] WhatsApp para ...${fone.slice(-4)} respondeu ${r.status}`);
+    } catch (e) {
+      console.warn(`[licitacoes] WhatsApp para ...${fone.slice(-4)} falhou: ${e.message}`);
+    }
+  }
+  return algum;
+}
+
+const reais = v => v == null ? null
+  : 'R$ ' + Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 0 });
+const dataCurta = iso => iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)} ${iso.slice(11, 16)}` : '?';
+
+function textoDoAviso(lista, sobra) {
+  const blocos = lista.map(l => [
+    `*${l.municipio}* · ${l.modalidade}`,
+    l.objeto.length > 140 ? l.objeto.slice(0, 137) + '...' : l.objeto,
+    `${l.itens_nossos} de ${l.total_itens} itens que vendemos` +
+      (l.itens_me_epp ? ` · ${l.itens_me_epp} só ME/EPP` : ''),
+    `Propostas até ${dataCurta(l.encerramento)}` +
+      (l.valor_estimado ? ` · estimado ${reais(l.valor_estimado)}` : ''),
+    l.link_pncp
+  ].join('\n'));
+  return `*Licitações novas no ${UF}* (${lista.length + sobra})\n\n` + blocos.join('\n\n') +
+    (sobra ? `\n\n+${sobra} no painel (aba Licitações)` : '');
+}
+
+/** Manda as novas com item nosso que ainda estão abertas. Devolve quantas. */
+async function avisarNovas() {
+  if (!destinos().length) return 0;
+  const pendentes = db.prepare(`
+    SELECT id, municipio, modalidade, objeto, total_itens, itens_nossos, itens_me_epp,
+           encerramento, valor_estimado, link_pncp
+      FROM licitacoes
+     WHERE avisada = 0 AND itens_nossos > 0 AND encerramento > ? AND situacao = 'nova'
+     ORDER BY itens_me_epp > 0 DESC, encerramento
+  `).all(agoraBrasilia());
+  if (!pendentes.length) return 0;
+
+  const MAX = 6;   // a mensagem vai na URL do CallMeBot: tem que ser curta
+  const lista = pendentes.slice(0, MAX);
+  if (!await mandarWhats(textoDoAviso(lista, pendentes.length - lista.length))) return 0;
+  const marcar = db.prepare('UPDATE licitacoes SET avisada = 1 WHERE id = ?');
+  for (const l of pendentes) marcar.run(l.id);    // as que sobraram ficam no "+N no painel"
+  return pendentes.length;
+}
+
+/* ---- Agenda e painel ------------------------------------------------------- */
+
+const intervaloHoras = () => Number(process.env.LICITACOES_INTERVALO_HORAS || 24);
+
+/* Confere de hora em hora se já passou o intervalo desde a última rodada
+   (gravada no banco), então reiniciar o servidor não dispara busca nova. */
+function agendar(log = console.log) {
+  if (process.env.LICITACOES_AUTO !== '1') return null;
+  const conferir = () => {
+    const u = db.prepare(`SELECT inicio FROM licitacoes_buscas WHERE situacao <> 'erro'
+                           ORDER BY id DESC LIMIT 1`).get();
+    const passou = !u || Date.now() - Date.parse(u.inicio.replace(' ', 'T') + 'Z') >= intervaloHoras() * 3600e3;
+    if (!passou || emAndamento) return;
+    buscar().then(
+      r => log(`[licitacoes] ${r.lidas} compras lidas, ${r.candidatas} de limpeza, ${r.novas} novas, ${r.avisadas} no WhatsApp (${r.segundos}s)`),
+      e => log(`[licitacoes] busca falhou: ${e.message}`)
+    );
+  };
+  setTimeout(conferir, 60 * 1000).unref();          // depois do boot, sem pesar nele
+  return setInterval(conferir, 3600e3).unref();
+}
+
+function situacao() {
+  const colunas = 'id, inicio, fim, situacao, lidas, candidatas, novas, avisadas, mensagem';
+  return {
+    uf: UF,
+    automatico: process.env.LICITACOES_AUTO === '1',
+    intervaloHoras: intervaloHoras(),
+    whatsapp: destinos().length > 0,
+    rodando: !!emAndamento,
+    historico: db.prepare(`SELECT ${colunas} FROM licitacoes_buscas ORDER BY id DESC LIMIT 5`).all()
+  };
+}
+
+/** Lista do painel: abertas e as que fecharam há menos de 30 dias. */
+function listar() {
+  const corte = new Date(Date.now() - 3 * 3600e3 - 30 * 864e5).toISOString().slice(0, 19);
+  return db.prepare(`
+    SELECT id, id_pncp, orgao, unidade, municipio, modalidade, numero, objeto, valor_estimado,
+           srp, abertura, encerramento, link_pncp, link_origem, total_itens, itens_nossos,
+           itens_me_epp, situacao, avisada, achada_em
+      FROM licitacoes WHERE encerramento >= ? OR situacao IN ('participar', 'ganha')
+     ORDER BY encerramento LIMIT 1000
+  `).all(corte).map(l => ({ ...l, aberta: l.encerramento > agoraBrasilia() }));
+}
+
+function itens(id) {
+  const l = db.prepare('SELECT itens FROM licitacoes WHERE id = ?').get(id);
+  return l ? JSON.parse(l.itens || '[]') : null;
+}
+
+const SITUACOES = ['nova', 'analisando', 'participar', 'descartada', 'ganha', 'perdida'];
+
+function mudarSituacao(id, situacao) {
+  if (!SITUACOES.includes(situacao)) return { erro: 'Situação inválida.' };
+  const l = db.prepare('SELECT municipio, numero FROM licitacoes WHERE id = ?').get(id);
+  if (!l) return null;
+  db.prepare('UPDATE licitacoes SET situacao = ? WHERE id = ?').run(situacao, id);
+  return { id, situacao, municipio: l.municipio, numero: l.numero };
+}
+
+module.exports = {
+  buscar, agendar, situacao, listar, itens, mudarSituacao, mandarWhats,
+  objetoInteressa, itemNosso, normalizar, SITUACOES
+};
+
+/* ---- Terminal --------------------------------------------------------------- */
+
+async function principal() {
+  const args = process.argv.slice(2);
+  if (args.includes('--teste-whats')) {
+    if (!destinos().length) throw new Error('Defina LICITACOES_WHATS=fone:chave no .env (veja o topo deste arquivo).');
+    const ok = await mandarWhats('Teste do robô de licitações do Atacado Polvo: o aviso está funcionando.');
+    console.log(ok ? 'Mensagem enviada.' : 'O CallMeBot não aceitou: confira o fone e a chave.');
+    return;
+  }
+  console.log(`Buscando compras públicas abertas no ${UF} (PNCP)...`);
+  const r = await buscar({ avisar: !args.includes('--sem-aviso') });
+  console.log(`${r.lidas} compras abertas lidas, ${r.candidatas} de limpeza, ${r.novas} novas, ` +
+    `${r.avisadas} mandadas no WhatsApp (${r.segundos}s).`);
+  const abertas = listar().filter(l => l.aberta && l.itens_nossos > 0 && l.situacao === 'nova');
+  for (const l of abertas.slice(0, 15)) {
+    console.log(`- ${l.municipio} | até ${dataCurta(l.encerramento)} | ${l.itens_nossos}/${l.total_itens} itens nossos` +
+      `${l.itens_me_epp ? `, ${l.itens_me_epp} ME/EPP` : ''} | ${l.objeto.slice(0, 80)}`);
+  }
+  if (abertas.length > 15) console.log(`  ... e mais ${abertas.length - 15} no painel.`);
+}
+
+if (require.main === module) {
+  principal().catch(e => { console.error(e.message); process.exit(1); });
+}

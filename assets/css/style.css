@@ -6103,3 +6103,34 @@ section.marcas {
 .u-ta-left { text-align: left !important; }
 .u-ta-right { text-align: right !important; }
 .u-w-14 { width: 14px !important; }
+
+
+/* 36. LICITAÇÕES (painel admin) ========================================= */
+.lic-situacao {
+  margin: 4px 0 14px;
+  font-size: .88rem;
+  color: var(--ink-3);
+}
+.lic-itens-linha > td {
+  background: var(--surface-2);
+}
+.lic-itens {
+  margin: 0;
+  padding: 4px 0 4px 4px;
+  list-style: none;
+  font-size: .85rem;
+  color: var(--ink-3);
+  max-height: 360px;
+  overflow-y: auto;
+}
+.lic-itens li {
+  padding: 3px 0;
+  border-bottom: 1px solid var(--line);
+}
+.lic-itens li:last-child {
+  border-bottom: 0;
+}
+.lic-item--nosso {
+  color: var(--ink-2);
+  font-weight: 700;
+}

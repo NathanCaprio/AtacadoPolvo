@@ -1,0 +1,370 @@
+/* =========================================================================
+   Testes do robô de licitações (server/licitacoes.js).
+
+       node --test server/licitacoes.test.js
+
+   Sobe o servidor de verdade num banco temporário, apontado (PNCP_URL) para
+   um PNCP falso local e (LICITACOES_WHATS_URL) para um CallMeBot falso. O
+   PNCP de verdade não entra em teste: a suíte não pode depender da internet
+   nem gastar o limite de pedidos dele.
+
+   O que importa travar:
+   - serviço de limpeza e compra que não é nossa ficam de fora;
+   - itens nossos e ME/EPP contados certo;
+   - a situação dada no painel sobrevive a uma retificação do edital;
+   - o WhatsApp recebe cada licitação uma vez só, e só as que têm item nosso;
+   - itens que falharam são lidos de novo na rodada seguinte;
+   - o PNCP só recebe GET;
+   - rotas de admin respondem 401/403 como as outras.
+   ========================================================================= */
+
+'use strict';
+
+const { test, before, after, describe } = require('node:test');
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const http = require('node:http');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+let processo, pncpFalso, whatsFalso, BASE, banco;
+
+/* ---- PNCP falso ------------------------------------------------------------- */
+
+// Datas no formato do PNCP (hora de Brasília, sem fuso), daqui a N dias.
+const emDias = n => new Date(Date.now() - 3 * 3600e3 + n * 864e5).toISOString().slice(0, 19);
+
+function compra(seq, municipio, objeto, extra = {}) {
+  return {
+    numeroControlePNCP: `88000000000100-1-${String(seq).padStart(6, '0')}/2026`,
+    orgaoEntidade: { cnpj: '88000000000100', razaoSocial: `MUNICIPIO DE ${municipio.toUpperCase()}` },
+    unidadeOrgao: { municipioNome: municipio, ufSigla: 'RS', nomeUnidade: 'PREFEITURA' },
+    anoCompra: 2026, sequencialCompra: seq, numeroCompra: `${seq}/2026`,
+    modalidadeNome: 'Pregão - Eletrônico', objetoCompra: objeto, srp: true,
+    valorTotalEstimado: 12345.6, dataAberturaProposta: emDias(-2),
+    dataEncerramentoProposta: emDias(10), dataAtualizacaoGlobal: '2026-11-01T10:00:00',
+    linkSistemaOrigem: 'https://disputa.exemplo.gov.br/edital/' + seq,
+    ...extra
+  };
+}
+
+const item = (n, descricao, tipoBeneficio = 4) => ({
+  numeroItem: n, descricao, quantidade: 10, unidadeMedida: 'UN', valorUnitarioEstimado: 5.5,
+  tipoBeneficio, tipoBeneficioNome: { 1: 'Participação exclusiva para ME/EPP', 3: 'Cota reservada para ME/EPP', 4: 'Sem benefício' }[tipoBeneficio]
+});
+
+const pncp = {
+  chamadas: [],
+  itensComDefeito: true,    // a compra 5 responde 500 nos itens até isto virar false
+  pregao: [
+    [compra(1, 'Caxias do Sul', 'Aquisição de materiais de limpeza e higiene'),
+     compra(2, 'Viamão', 'Prestação de serviços contínuos de limpeza com mão de obra'),
+     compra(3, 'Pelotas', 'Aquisição de gêneros alimentícios para a merenda')],
+    [compra(4, 'Santa Maria', 'Aquisição de material de higiene hospitalar')]
+  ],
+  dispensa: [compra(5, 'Panambi', 'Aquisição de sacos de lixo', { modalidadeNome: 'Dispensa' })],
+  itens: {
+    1: [item(1, 'DETERGENTE LÍQUIDO NEUTRO 500ML', 1), item(2, 'PAPEL HIGIÊNICO ROLÃO 300M', 3),
+        item(3, 'ESPÉCULO NASAL INFANTIL')],
+    4: [item(1, 'ESPÉCULO NASAL ADULTO'), item(2, 'CATETER NASAL')],
+    5: [item(1, 'SACO PLÁSTICO PARA LIXO 100L PRETO', 1)]
+  }
+};
+
+function responder(res, status, corpo) {
+  if (status === 204) { res.writeHead(204); return res.end(); }
+  res.writeHead(status, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify(corpo));
+}
+
+function tratarPncp(req, res) {
+  pncp.chamadas.push([req.method, req.url]);
+  const url = new URL(req.url, 'http://x');
+  if (req.method !== 'GET') return responder(res, 405, {});
+
+  if (url.pathname === '/api/consulta/v1/contratacoes/proposta') {
+    const pagina = Number(url.searchParams.get('pagina'));
+    const mod = url.searchParams.get('codigoModalidadeContratacao');
+    if (url.searchParams.get('uf') !== 'RS') return responder(res, 204);
+    const paginas = mod === '6' ? pncp.pregao : mod === '8' ? [pncp.dispensa] : [];
+    if (!paginas[pagina - 1]) return responder(res, 204);
+    return responder(res, 200, { data: paginas[pagina - 1], totalPaginas: paginas.length, numeroPagina: pagina });
+  }
+
+  const m = /^\/api\/pncp\/v1\/orgaos\/\d+\/compras\/2026\/(\d+)\/itens$/.exec(url.pathname);
+  if (m) {
+    if (m[1] === '5' && pncp.itensComDefeito) return responder(res, 500, {});
+    return responder(res, 200, url.searchParams.get('pagina') === '1' ? (pncp.itens[m[1]] || []) : []);
+  }
+  responder(res, 404, {});
+}
+
+const whats = { pedidos: [] };
+
+/* ---- Infra ---------------------------------------------------------------- */
+
+function portaLivre() {
+  return new Promise(resolve => {
+    const s = http.createServer().listen(0, '127.0.0.1', () => {
+      const { port } = s.address();
+      s.close(() => resolve(port));
+    });
+  });
+}
+
+function criarCliente() {
+  let cookie = '';
+  return async function req(caminho, { metodo = 'GET', corpo } = {}) {
+    const res = await fetch(BASE + caminho, {
+      method: metodo,
+      headers: {
+        ...(corpo ? { 'Content-Type': 'application/json' } : {}),
+        ...(cookie ? { Cookie: cookie } : {})
+      },
+      body: corpo ? JSON.stringify(corpo) : undefined
+    });
+    for (const c of res.headers.getSetCookie()) {
+      const [par] = c.split(';');
+      cookie = par.endsWith('=') ? '' : par;
+    }
+    const texto = await res.text();
+    let dados = texto;
+    try { dados = JSON.parse(texto); } catch { /* não é JSON */ }
+    return { status: res.status, dados };
+  };
+}
+
+let sequencia = 0;
+async function novaConta() {
+  const req = criarCliente();
+  const email = `lic${++sequencia}.${Date.now()}@exemplo.com`;
+  const r = await req('/api/auth/cadastrar', {
+    metodo: 'POST', corpo: { nome: 'Teste Licitação', email, senha: 'senhaboa123' }
+  });
+  assert.equal(r.status, 201, JSON.stringify(r.dados));
+  return { req, email };
+}
+
+async function novoAdmin() {
+  const conta = await novaConta();
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(banco);
+  db.prepare(`UPDATE clientes SET papel = 'admin' WHERE email = ?`).run(conta.email);
+  db.close();
+  return conta.req;
+}
+
+/** Dispara uma busca e espera ela terminar. Devolve a lista final. */
+async function buscar(admin) {
+  const r = await admin('/api/admin/licitacoes/buscar', { metodo: 'POST' });
+  assert.equal(r.status, 202, JSON.stringify(r.dados));
+  for (let i = 0; i < 200; i++) {
+    const s = await admin('/api/admin/licitacoes');
+    if (!s.dados.busca.rodando) return s.dados;
+    await new Promise(ok => setTimeout(ok, 50));
+  }
+  throw new Error('a busca não terminou a tempo');
+}
+
+const porMunicipio = (lista, nome) => lista.licitacoes.find(l => l.municipio === nome);
+
+before(async () => {
+  pncpFalso = http.createServer(tratarPncp);
+  await new Promise(ok => pncpFalso.listen(0, '127.0.0.1', ok));
+  whatsFalso = http.createServer((req, res) => {
+    whats.pedidos.push(new URL(req.url, 'http://x'));
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end('Message queued');
+  });
+  await new Promise(ok => whatsFalso.listen(0, '127.0.0.1', ok));
+
+  banco = path.join(os.tmpdir(), `polvo-lic-${process.pid}-${Date.now()}.db`);
+  const porta = await portaLivre();
+  BASE = `http://127.0.0.1:${porta}`;
+
+  processo = spawn(process.execPath, [path.join(__dirname, 'server.js')], {
+    env: {
+      ...process.env,
+      BANCO: banco,
+      PORTA: String(porta),
+      PNCP_URL: `http://127.0.0.1:${pncpFalso.address().port}/api`,
+      LICITACOES_WHATS: '5551999990000:chave123',
+      LICITACOES_WHATS_URL: `http://127.0.0.1:${whatsFalso.address().port}/whatsapp.php`,
+      LICITACOES_PAUSA_MS: '0',
+      LICITACOES_AUTO: '0',
+      LICITACOES_UF: 'RS',
+      ERP_EMAIL: '', ERP_SENHA: '',
+      BACKUP_AUTO: '0',
+      LIMITE_CADASTRO: '500',
+      LIMITE_LOGIN: '500'
+    },
+    stdio: 'ignore'
+  });
+
+  for (let i = 0; i < 50; i++) {
+    try { await fetch(BASE + '/api/auth/eu'); return; } catch { await new Promise(ok => setTimeout(ok, 100)); }
+  }
+  throw new Error('o servidor não subiu');
+});
+
+after(() => {
+  processo?.kill();
+  pncpFalso?.close();
+  whatsFalso?.close();
+  for (const sufixo of ['', '-wal', '-shm']) {
+    try { fs.unlinkSync(banco + sufixo); } catch { /* Windows segura o arquivo um instante */ }
+  }
+});
+
+/* ---- Testes ------------------------------------------------------------------ */
+
+describe('rotas de admin', () => {
+  test('sem login: 401; cliente comum: 403', async () => {
+    const anonimo = criarCliente();
+    assert.equal((await anonimo('/api/admin/licitacoes')).status, 401);
+    assert.equal((await anonimo('/api/admin/licitacoes/buscar', { metodo: 'POST' })).status, 401);
+
+    const { req } = await novaConta();
+    assert.equal((await req('/api/admin/licitacoes')).status, 403);
+    assert.equal((await req('/api/admin/licitacoes/buscar', { metodo: 'POST' })).status, 403);
+    assert.equal((await req('/api/admin/licitacoes/1', { metodo: 'PATCH', corpo: { situacao: 'nova' } })).status, 403);
+    assert.equal((await req('/api/admin/licitacoes/1/itens')).status, 403);
+  });
+});
+
+describe('busca no PNCP', () => {
+  let admin, primeira;
+
+  before(async () => {
+    admin = await novoAdmin();
+    primeira = await buscar(admin);
+  });
+
+  test('fica só com compra de produto que vendemos', () => {
+    const nomes = primeira.licitacoes.map(l => l.municipio).sort();
+    assert.deepEqual(nomes, ['Caxias do Sul', 'Panambi', 'Santa Maria']);   // sem serviço nem merenda
+  });
+
+  test('conta itens nossos e reservados a ME/EPP', () => {
+    const caxias = porMunicipio(primeira, 'Caxias do Sul');
+    assert.equal(caxias.total_itens, 3);
+    assert.equal(caxias.itens_nossos, 2);
+    assert.equal(caxias.itens_me_epp, 2);      // exclusivo + cota reservada
+    assert.equal(caxias.aberta, true);
+    assert.equal(caxias.situacao, 'nova');
+    assert.match(caxias.link_pncp, /^https:\/\/pncp\.gov\.br\/app\/editais\/88000000000100\/2026\/1$/);
+
+    assert.equal(porMunicipio(primeira, 'Santa Maria').itens_nossos, 0);
+    assert.equal(porMunicipio(primeira, 'Panambi').total_itens, null);   // itens falharam
+  });
+
+  test('histórico da busca registra contagens e a falha dos itens', () => {
+    const h = primeira.busca.historico[0];
+    assert.equal(h.situacao, 'ok');
+    assert.equal(h.lidas, 5);
+    assert.equal(h.candidatas, 3);
+    assert.equal(h.novas, 3);
+    assert.match(h.mensagem, /1 compra\(s\) sem itens/);
+    assert.equal(primeira.busca.whatsapp, true);
+  });
+
+  test('WhatsApp: uma mensagem, só com a que tem item nosso', () => {
+    assert.equal(whats.pedidos.length, 1);
+    const p = whats.pedidos[0];
+    assert.equal(p.searchParams.get('phone'), '5551999990000');
+    assert.equal(p.searchParams.get('apikey'), 'chave123');
+    const texto = p.searchParams.get('text');
+    assert.match(texto, /Caxias do Sul/);
+    assert.match(texto, /2 de 3 itens que vendemos · 2 só ME\/EPP/);
+    assert.doesNotMatch(texto, /Santa Maria|Panambi/);
+  });
+
+  test('itens de uma compra; 404 para id que não existe', async () => {
+    const caxias = porMunicipio(primeira, 'Caxias do Sul');
+    const r = await admin(`/api/admin/licitacoes/${caxias.id}/itens`);
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.dados.itens.map(i => [i.nosso, i.meEpp]), [[true, true], [true, true], [false, false]]);
+    assert.equal((await admin('/api/admin/licitacoes/999999/itens')).status, 404);
+  });
+
+  test('situação: valida, grava e entra na auditoria', async () => {
+    const caxias = porMunicipio(primeira, 'Caxias do Sul');
+    assert.equal((await admin(`/api/admin/licitacoes/${caxias.id}`, { metodo: 'PATCH', corpo: { situacao: 'xpto' } })).status, 400);
+    assert.equal((await admin('/api/admin/licitacoes/999999', { metodo: 'PATCH', corpo: { situacao: 'nova' } })).status, 404);
+    const r = await admin(`/api/admin/licitacoes/${caxias.id}`, { metodo: 'PATCH', corpo: { situacao: 'participar' } });
+    assert.equal(r.status, 200);
+    assert.equal(r.dados.situacao, 'participar');
+
+    const aud = await admin('/api/admin/auditoria');
+    const acoes = aud.dados.registros.map(a => a.acao);
+    assert.ok(acoes.includes('licitacao_situacao'));
+    assert.ok(acoes.includes('licitacoes_buscar'));
+  });
+
+  test('segunda rodada: retificação mantém a situação, relê itens que falharam, não repete aviso', async () => {
+    const caxias = pncp.pregao[0][0];
+    caxias.dataEncerramentoProposta = emDias(15);           // edital retificado
+    caxias.dataAtualizacaoGlobal = '2026-11-20T10:00:00';
+    pncp.itensComDefeito = false;
+
+    const segunda = await buscar(admin);
+    const c = porMunicipio(segunda, 'Caxias do Sul');
+    assert.equal(c.situacao, 'participar');
+    assert.equal(c.encerramento, caxias.dataEncerramentoProposta);
+    assert.equal(segunda.busca.historico[0].novas, 0);
+
+    const panambi = porMunicipio(segunda, 'Panambi');
+    assert.equal(panambi.total_itens, 1);
+    assert.equal(panambi.itens_nossos, 1);
+
+    assert.equal(whats.pedidos.length, 2);
+    const texto = whats.pedidos[1].searchParams.get('text');
+    assert.match(texto, /Panambi/);
+    assert.doesNotMatch(texto, /Caxias do Sul|Santa Maria/);
+  });
+
+  test('o PNCP só recebe GET', () => {
+    assert.ok(pncp.chamadas.length > 0);
+    assert.deepEqual([...new Set(pncp.chamadas.map(([m]) => m))], ['GET']);
+  });
+});
+
+describe('vocabulário', () => {
+  // Carrega o módulo num banco próprio, sem encostar no do servidor.
+  process.env.BANCO = path.join(os.tmpdir(), `polvo-lic-voc-${process.pid}-${Date.now()}.db`);
+  const { objetoInteressa, itemNosso } = require('./licitacoes');
+  after(() => {
+    for (const sufixo of ['', '-wal', '-shm']) {
+      try { fs.unlinkSync(process.env.BANCO + sufixo); } catch { /* aberto neste processo */ }
+    }
+  });
+
+  test('objeto: produto entra, serviço e o que não vendemos ficam fora', () => {
+    for (const o of ['Aquisição de materiais de limpeza e higiene', 'Fornecimento de materiais para copa e cozinha',
+                     'Registro de preços de sacos de lixo', 'AQUISIÇÃO DE PAPEL HIGIÊNICO E PAPEL TOALHA']) {
+      assert.equal(objetoInteressa(o), true, o);
+    }
+    for (const o of ['Prestação de serviços contínuos de limpeza e conservação',
+                     'Serviço de limpeza de caixas d’água e dedetização', 'Aquisição de combustíveis: gasolina e álcool',
+                     'Aquisição de café e açúcar', 'Aquisição de caminhão coletor compactador de lixo']) {
+      assert.equal(objetoInteressa(o), false, o);
+    }
+  });
+
+  test('item: casa pelo começo da descrição, sem pegar palavra parecida', () => {
+    for (const i of ['DETERGENTE LÍQUIDO NEUTRO 500ML', 'Rodo de espuma 40cm', 'Pano de chão alvejado',
+                     'ÁLCOOL ETÍLICO 70%', 'Papel A4 75g', 'Luva de procedimento M',
+                     'LOTE 16 - Saco de lixo 100 L preto', 'SACO, MATERIAL:POLIETILENO, COR:PRETA',
+                     'PAR DE LUVA PARA LIMPEZA TAMANHO M', 'Código GHC: 3707 Especificação: Detergente',
+                     'TOALHA PAPEL, ABSORVENTE, 2 ROLOS', 'Copo 200ml']) {
+      assert.equal(itemNosso(i), true, i);
+    }
+    for (const i of ['Espéculo nasal infantil', 'Cerâmica para piso', 'Rodovia', 'Chave de fenda', 'Alface',
+                     'Dipirona 500mg comprimido revestido, embalado em saco plástico',
+                     'CREME DE LEITE. EMBALAGEM LONGA VIDA', 'Lençol de elástico branco', 'Copo de vidro 200 ml',
+                     'Bebida láctea sem álcool']) {
+      assert.equal(itemNosso(i), false, i);
+    }
+  });
+});

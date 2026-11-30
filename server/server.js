@@ -19,6 +19,7 @@ const { tratarApi } = require('./api');
 const { limparSessoes, limparAuditoria, ARQUIVO } = require('./db');
 const backup = require('./backup');
 const erp = require('./erp');
+const licitacoes = require('./licitacoes');
 
 const RAIZ = path.join(__dirname, '..');
 const PORTA = Number(process.env.PORTA || 3000);
@@ -231,6 +232,8 @@ servidor.listen(PORTA, HOST, () => {
   backup.agendar();
   // Mesmo raciocínio: o ERP fora do ar não pode segurar o boot do site.
   erp.agendar();
+  // Só com LICITACOES_AUTO=1 (senão quem busca é o npm run licitacoes agendado).
+  licitacoes.agendar();
 });
 
 for (const sinal of ['SIGINT', 'SIGTERM']) {

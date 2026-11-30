@@ -1247,6 +1247,214 @@ ${obs ? `<div class="obs">${esc(obs)}</div>` : ''}
     }
   });
 
+  /* ---- Licitações -----------------------------------------------------------
+     Compras públicas achadas pelo robô (server/licitacoes.js). A lista vem
+     inteira (sem os itens) e é filtrada aqui; os itens de uma compra só vêm
+     quando o botão "Ver itens" é clicado. Datas do PNCP chegam em hora de
+     Brasília, sem fuso: não passam pelo data(), que supõe UTC.            */
+
+  const SITUACAO_LIC = {
+    nova: 'Nova',
+    analisando: 'Analisando',
+    participar: 'Vamos participar',
+    descartada: 'Descartada',
+    ganha: 'Ganhamos',
+    perdida: 'Perdemos'
+  };
+  let licitacoesDados = null;
+
+  const dataPncp = iso => iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)} ${iso.slice(11, 16)}` : '—';
+  const diasAte = iso => Math.ceil((Date.parse(iso + '-03:00') - Date.now()) / 864e5);
+  const reaisLic = v => v == null ? '' : Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
+  const paraTratar = l => l.aberta && l.situacao === 'nova' && l.itens_nossos > 0;
+
+  function linkExterno(rotulo, href) {
+    const a = el('a', 'btn btn--ghost btn--sm', rotulo);
+    a.href = href;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    return a;
+  }
+
+  function textoWhats(lista) {
+    return `*Licitações abertas* (${lista.length})\n\n` + lista.map(l =>
+      `*${l.municipio}* · ${l.modalidade}\n${l.objeto.slice(0, 140)}\n` +
+      `${l.itens_nossos ?? '?'} de ${l.total_itens ?? '?'} itens nossos` +
+      (l.itens_me_epp ? ` · ${l.itens_me_epp} só ME/EPP` : '') +
+      `\nAté ${dataPncp(l.encerramento)}${l.valor_estimado ? ' · ' + reaisLic(l.valor_estimado) : ''}\n${l.link_pncp}`
+    ).join('\n\n');
+  }
+
+  async function mostrarItens(l, trLinha, botaoItens) {
+    const aberta = trLinha.nextElementSibling;
+    if (aberta && aberta.classList.contains('lic-itens-linha')) {
+      aberta.remove();
+      botaoItens.textContent = 'Ver itens';
+      return;
+    }
+    botaoItens.disabled = true;
+    try {
+      const { itens } = await window.API.pedir(`/api/admin/licitacoes/${l.id}/itens`);
+      const tr = el('tr', 'lic-itens-linha');
+      const td = el('td');
+      td.colSpan = 5;
+      if (!itens.length) td.append(el('p', 'vazio', 'Os itens ainda não foram lidos; vêm na próxima busca.'));
+      const ul = el('ul', 'lic-itens');
+      for (const i of itens) {
+        const li = el('li', i.nosso ? 'lic-item--nosso' : '');
+        const qtd = i.quantidade != null ? ` — ${Number(i.quantidade).toLocaleString('pt-BR')} ${i.unidade}` : '';
+        const valor = i.valor != null ? ` · ${Number(i.valor).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} un.` : '';
+        li.append(`${i.n}. ${i.descricao}${qtd}${valor}`);
+        if (i.meEpp) li.append(' ', el('span', 'selo selo--empresa', 'ME/EPP'));
+        ul.append(li);
+      }
+      td.append(ul);
+      tr.append(td);
+      trLinha.after(tr);
+      botaoItens.textContent = 'Esconder itens';
+    } catch (e) {
+      mostrarAviso(e.message || 'Não deu para ler os itens.', false);
+    } finally {
+      botaoItens.disabled = false;
+    }
+  }
+
+  function linhaLicitacao(l) {
+    const tr = el('tr');
+    if (paraTratar(l)) tr.className = 'nao-lida';
+
+    const tdQuem = el('td');
+    tdQuem.append(el('div', 'nome', `${l.municipio} — ${l.orgao}`));
+    tdQuem.append(el('div', 'email',
+      [l.modalidade, l.numero && `nº ${l.numero}`, l.srp ? 'registro de preços' : ''].filter(Boolean).join(' · ')));
+    tdQuem.append(el('p', 'msg-corpo', l.objeto.length > 320 ? l.objeto.slice(0, 317) + '…' : l.objeto));
+    tr.append(tdQuem);
+
+    const tdItens = el('td');
+    if (l.total_itens == null) {
+      tdItens.append(el('div', '', 'itens não lidos'));
+    } else {
+      tdItens.append(el('div', 'nome', `${l.itens_nossos} de ${l.total_itens} nossos`));
+      if (l.itens_me_epp) {
+        const selos = el('div', 'selos-lead');
+        selos.append(el('span', 'selo selo--empresa', `${l.itens_me_epp} ME/EPP`));
+        tdItens.append(selos);
+      }
+      const ver = botao('Ver itens', 'btn--ghost', () => mostrarItens(l, tr, ver));
+      tdItens.append(ver);
+    }
+    tr.append(tdItens);
+
+    const tdPrazo = el('td', 'num');
+    tdPrazo.append(el('div', '', dataPncp(l.encerramento)));
+    if (l.aberta) {
+      const dias = diasAte(l.encerramento);
+      tdPrazo.append(el('div', 'email', dias <= 0 ? 'hoje' : dias === 1 ? 'amanhã' : `em ${dias} dias`));
+    } else {
+      tdPrazo.append(el('div', 'email', 'encerrada'));
+    }
+    if (l.valor_estimado) tdPrazo.append(el('div', 'email', `estimado ${reaisLic(l.valor_estimado)}`));
+    tr.append(tdPrazo);
+
+    const tdSit = el('td');
+    const sel = el('select', 'input');
+    sel.setAttribute('aria-label', `Situação da licitação de ${l.municipio}`);
+    for (const [valor, rotulo] of Object.entries(SITUACAO_LIC)) {
+      const o = el('option', '', rotulo);
+      o.value = valor;
+      o.selected = valor === l.situacao;
+      sel.append(o);
+    }
+    sel.addEventListener('change', async () => {
+      try {
+        await window.API.pedir(`/api/admin/licitacoes/${l.id}`, { metodo: 'PATCH', corpo: { situacao: sel.value } });
+        l.situacao = sel.value;
+        desenharLicitacoes();
+        mostrarAviso(`${l.municipio}: ${SITUACAO_LIC[sel.value]}.`);
+      } catch (e) {
+        sel.value = l.situacao;
+        mostrarAviso(e.message || 'Não deu para mudar a situação.', false);
+      }
+    });
+    tdSit.append(sel);
+    tr.append(tdSit);
+
+    const tdLinks = el('td');
+    const caixa = el('div', 'acoes');
+    caixa.append(linkExterno('Edital', l.link_pncp));
+    if (l.link_origem) caixa.append(linkExterno('Disputa', l.link_origem));
+    caixa.append(linkExterno('WhatsApp', 'https://wa.me/?text=' + encodeURIComponent(textoWhats([l]))));
+    tdLinks.append(caixa);
+    tr.append(tdLinks);
+    return tr;
+  }
+
+  function filtradas() {
+    const filtro = $('#lic-filtro').value;
+    const soNossos = $('#lic-so-nossos').checked;
+    return licitacoesDados.licitacoes.filter(l => {
+      if (soNossos && !(l.itens_nossos > 0)) return false;
+      if (filtro === 'tratar') return l.aberta && ['nova', 'analisando'].includes(l.situacao);
+      if (filtro === 'participar') return ['participar', 'ganha', 'perdida'].includes(l.situacao);
+      return true;
+    });
+  }
+
+  function desenharSituacaoLic(b) {
+    const u = b.historico[0];
+    const botaoBuscar = $('#lic-buscar');
+    botaoBuscar.disabled = b.rodando;
+    botaoBuscar.textContent = b.rodando ? 'Buscando…' : 'Buscar agora';
+    const partes = [];
+    if (b.rodando) partes.push('Buscando no PNCP (leva alguns minutos)…');
+    else if (!u) partes.push('Nenhuma busca ainda: clique em "Buscar agora".');
+    else if (u.situacao === 'erro') partes.push(`A última busca falhou (${data(u.inicio, true)}): ${u.mensagem || 'erro desconhecido'}.`);
+    else partes.push(`Última busca ${data(u.fim || u.inicio, true)}: ${u.lidas} compras abertas no ${b.uf}, ` +
+      `${u.candidatas} de limpeza, ${u.novas} novas` + (u.mensagem ? ` (${u.mensagem})` : '') + '.');
+    partes.push(b.automatico ? `Busca sozinha a cada ${b.intervaloHoras} h.` : 'Busca automática pelo agendador do Windows.');
+    partes.push(b.whatsapp ? 'Aviso no WhatsApp ligado.' : 'Aviso no WhatsApp desligado (LICITACOES_WHATS).');
+    $('#lic-situacao').textContent = partes.join(' ');
+  }
+
+  function desenharLicitacoes() {
+    if (!licitacoesDados) return;
+    desenharSituacaoLic(licitacoesDados.busca);
+    preencher($('#linhas-licitacoes'), filtradas(), linhaLicitacao,
+      'Nenhuma licitação neste filtro.', 5);
+    contador('#cont-licitacoes', licitacoesDados.licitacoes.filter(paraTratar).length);
+  }
+
+  let acompanhandoLic = null;
+  async function carregarLicitacoes() {
+    clearTimeout(acompanhandoLic);
+    try {
+      licitacoesDados = await window.API.pedir('/api/admin/licitacoes');
+      desenharLicitacoes();
+      if (licitacoesDados.busca.rodando) acompanhandoLic = setTimeout(carregarLicitacoes, 5000);
+    } catch (e) {
+      mostrarAviso(e.message || 'Não deu para carregar as licitações.', false);
+    }
+  }
+
+  $('#lic-filtro').addEventListener('change', desenharLicitacoes);
+  $('#lic-so-nossos').addEventListener('change', desenharLicitacoes);
+
+  $('#lic-buscar').addEventListener('click', async () => {
+    try {
+      desenharSituacaoLic(await window.API.pedir('/api/admin/licitacoes/buscar', { metodo: 'POST' }));
+      acompanhandoLic = setTimeout(carregarLicitacoes, 5000);
+    } catch (e) {
+      mostrarAviso(e.message || 'Não deu para iniciar a busca.', false);
+    }
+  });
+
+  // wa.me sem número: o WhatsApp abre e pergunta para quem mandar.
+  $('#lic-whats').addEventListener('click', () => {
+    const lista = licitacoesDados ? licitacoesDados.licitacoes.filter(paraTratar).slice(0, 10) : [];
+    if (!lista.length) return mostrarAviso('Nenhuma licitação nova com itens nossos para mandar.', false);
+    window.open('https://wa.me/?text=' + encodeURIComponent(textoWhats(lista)), '_blank', 'noopener');
+  });
+
   /* ---- Auditoria -----------------------------------------------------------
      Só leitura: o servidor grava, ninguém apaga. Recarrega a cada abertura
      da aba, porque o que interessa é sempre o mais recente.               */
@@ -1270,7 +1478,9 @@ ${obs ? `<div class="obs">${esc(obs)}</div>` : ''}
     erp_sincronizar: 'Sincronizou o ERP',
     produto_editado: 'Editou produto no site',
     calculadora_ligada: 'Ligou item da calculadora',
-    calculadora_desligada: 'Desligou item da calculadora'
+    calculadora_desligada: 'Desligou item da calculadora',
+    licitacao_situacao: 'Mudou situação da licitação',
+    licitacoes_buscar: 'Buscou licitações'
   };
 
   function linhaAuditoria(a) {
@@ -1300,7 +1510,7 @@ ${obs ? `<div class="obs">${esc(obs)}</div>` : ''}
 
   /* ---- Abas ---------------------------------------------------------------- */
 
-  const ABAS = ['orcamentos', 'mensagens', 'clientes', 'erp', 'produtos', 'calculadora', 'auditoria'];
+  const ABAS = ['orcamentos', 'mensagens', 'clientes', 'licitacoes', 'erp', 'produtos', 'calculadora', 'auditoria'];
 
   function trocarAba(alvo) {
     for (const nome of ABAS) {
@@ -1310,6 +1520,7 @@ ${obs ? `<div class="obs">${esc(obs)}</div>` : ''}
     if (alvo === 'produtos' && !produtosSite) carregarProdutos();
     if (alvo === 'calculadora' && !ligacoes) carregarLigacoes();
     if (alvo === 'auditoria') carregarAuditoria();
+    if (alvo === 'licitacoes') carregarLicitacoes();
   }
   for (const nome of ABAS) {
     $(`#aba-${nome}`).addEventListener('click', () => trocarAba(nome));
@@ -1364,6 +1575,8 @@ ${obs ? `<div class="obs">${esc(obs)}</div>` : ''}
 
     contador('#cont-orcamentos', resumo.orcamentosNovos);
     contador('#cont-mensagens', resumo.mensagensNovas);
+    // O contador da aba Licitações aparece sem precisar abrir a aba.
+    if (!licitacoesDados) carregarLicitacoes();
   }
 
   async function agir(fn, mensagem = 'Pronto.') {

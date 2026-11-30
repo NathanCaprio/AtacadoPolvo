@@ -22,6 +22,7 @@ npm run backup | backups | exportar | restaurar
 npm run fotos  # busca foto para quem não tem no ERP (ver server/fotos.js)
 npm run tema-zip  # empacota tray-tema/ em tray-tema.zip para subir na Tray
 npm run lp        # monta as landing pages da Tray (tray-tema/lp/*.json -> lp/dist/)
+npm run licitacoes  # busca licitações abertas no RS (PNCP) e avisa no WhatsApp (--sem-aviso, --teste-whats)
 ```
 Sincronização com o ERP **desligada** desde 02/10/2026 (o Empresarius bloqueou
 por excesso de chamadas; credenciais comentadas no `.env`). Não religar: o
@@ -44,6 +45,7 @@ catálogo passa a vir da Tray, que tem integração nativa com o Empresarius.
 | Ligar/desligar as calculadoras | `calculadoraAtiva` em `config.js` (hoje `false`). Desligadas: some tudo com `data-calculadora` (link novo para elas precisa do atributo), as páginas mandam para o catálogo e saem do `sitemap.xml` (entradas comentadas lá) |
 | Pop-up do cupom de 1ª compra | `assets/js/cupom.js` (valor/liga-desliga em `config.js`; rota `POST /api/cupom`) |
 | Orçamento enviado ao cliente (link público, cliente edita/aprova) | editor em `assets/js/admin.js` (`#editor-proposta`); página `orcamento.js`; rotas `/api/proposta/:token` e `/api/admin/orcamentos/:id/proposta` |
+| Robô de licitações (PNCP, aba "Licitações", aviso no WhatsApp) | `server/licitacoes.js` (filtro em `TIPOS`/`PALAVRAS_OBJETO`/`IGNORAR_OBJETO`); `npm run licitacoes`; roda todo dia pelo Agendador do Windows. Ver README "Licitações" |
 | Rotas/validação/rate limit da API | `server/api.js` |
 | Auditoria do painel (quem fez o quê) | `registrar()` em `server/api.js` → tabela `auditoria` (`server/db.js`); rótulos em `ACAO` (`admin.js`). Ação admin nova que muda/exporta dado deve chamar `registrar()` |
 | Senha (scrypt), sessão, cookie | `server/auth.js` |

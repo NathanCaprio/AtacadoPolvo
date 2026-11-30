@@ -42,6 +42,10 @@
      GET    /api/admin/calculadora     itens da calculadora ligados a produtos do ERP
      PUT    /api/admin/calculadora/:item   liga o item (c01...) a um produto
      DELETE /api/admin/calculadora/:item   volta o item ao genérico
+     GET    /api/admin/licitacoes      compras públicas achadas pelo robô + situação da busca
+     GET    /api/admin/licitacoes/:id/itens   itens de uma compra
+     PATCH  /api/admin/licitacoes/:id  muda a situação (nova, analisando, participar...)
+     POST   /api/admin/licitacoes/buscar   dispara uma busca no PNCP agora
 
      GET    /catalogo-erp.js           catálogo do ERP no formato de data.js
      GET    /sitemap-produtos.xml      uma URL por produto do ERP
@@ -57,6 +61,7 @@ const crypto = require('node:crypto');
 const { db, auditar } = require('./db');
 const auth = require('./auth');
 const erp = require('./erp');
+const licitacoes = require('./licitacoes');
 
 const PRODUCAO = process.env.NODE_ENV === 'production';
 
@@ -1288,6 +1293,41 @@ function servirPublico(req, res, arquivo, tipo) {
   res.end(corpo);
 }
 
+/* ---- 8b. Licitações (server/licitacoes.js) ------------------------------ */
+
+function listarLicitacoes(req, res) {
+  if (!exigirAdmin(req, res)) return;
+  json(res, 200, { busca: licitacoes.situacao(), licitacoes: licitacoes.listar() });
+}
+
+function itensLicitacao(req, res, id) {
+  if (!exigirAdmin(req, res)) return;
+  const itens = licitacoes.itens(id);
+  if (!itens) return erro(res, 404, 'Licitação não encontrada.');
+  json(res, 200, { itens });
+}
+
+async function editarLicitacao(req, res, id) {
+  const admin = exigirAdmin(req, res);
+  if (!admin) return;
+  const { situacao } = await lerJson(req);
+  const r = licitacoes.mudarSituacao(id, String(situacao || ''));
+  if (!r) return erro(res, 404, 'Licitação não encontrada.');
+  if (r.erro) return erro(res, 400, r.erro);
+  registrar(req, admin, 'licitacao_situacao', `#${id}`, `${r.municipio} ${r.numero}: ${r.situacao}`);
+  json(res, 200, { id, situacao: r.situacao });
+}
+
+/* Não espera terminar: a rodada leva alguns minutos (lê o PNCP inteiro da
+   UF). O painel acompanha por GET /api/admin/licitacoes. */
+function buscarLicitacoes(req, res) {
+  const admin = exigirAdmin(req, res);
+  if (!admin) return;
+  registrar(req, admin, 'licitacoes_buscar');
+  licitacoes.buscar().catch(() => { /* o erro fica gravado no histórico */ });
+  json(res, 202, licitacoes.situacao());
+}
+
 /* ---- 9. Roteador ------------------------------------------------------- */
 
 const ROTAS = [
@@ -1344,6 +1384,10 @@ const ROTAS = [
              (rq, rs, m) => ligarItemCalculadora(rq, rs, m[1])],
   ['DELETE', /^\/api\/admin\/calculadora\/([a-z][0-9]{2})$/,
              (rq, rs, m) => desligarItemCalculadora(rq, rs, m[1])],
+  ['GET',    /^\/api\/admin\/licitacoes$/,        (rq, rs) => listarLicitacoes(rq, rs)],
+  ['POST',   /^\/api\/admin\/licitacoes\/buscar$/, (rq, rs) => buscarLicitacoes(rq, rs)],
+  ['GET',    /^\/api\/admin\/licitacoes\/(\d+)\/itens$/, (rq, rs, m) => itensLicitacao(rq, rs, +m[1])],
+  ['PATCH',  /^\/api\/admin\/licitacoes\/(\d+)$/,  (rq, rs, m) => editarLicitacao(rq, rs, +m[1])],
   ['GET',    /^\/catalogo-erp\.js$/,
              (rq, rs) => servirPublico(rq, rs, 'js', 'text/javascript; charset=utf-8')],
   ['HEAD',   /^\/catalogo-erp\.js$/,
