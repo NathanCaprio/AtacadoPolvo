@@ -242,7 +242,8 @@ before(async () => {
       LICITACOES_AUTO: '0',
       LICITACOES_UF: 'RS',
       LICITACOES_PDF_PASTA: '',          // sem Edge nos testes
-      LICITACOES_PDF_LINK: 'https://1drv.ms/f/teste',
+      LICITACOES_PAGINA_REPO: '',        // sem push nos testes (o git tem teste próprio)
+      LICITACOES_LISTA_LINK: 'https://polvo.github.io/licitacoes/',
       ERP_EMAIL: '', ERP_SENHA: '',
       BACKUP_AUTO: '0',
       LIMITE_CADASTRO: '500',
@@ -342,8 +343,8 @@ describe('busca no PNCP', () => {
     assert.match(t2, /\*Caxias do Sul\* \(~130 km\) · Pregão/);
     assert.match(t2, /\(em 10 dias\)/);
     assert.match(t2, /https:\/\/pncp\.gov\.br\/app\/editais\/88000000000100\/2026\/1/);
-    // O link do PDF vai só no fim da última mensagem.
-    assert.match(t2, /\n\nLista completa em PDF \(\d+ abertas\): https:\/\/1drv\.ms\/f\/teste$/);
+    // O link da lista vai só no fim da última mensagem.
+    assert.match(t2, /\n\nLista completa \(\d+ abertas\): https:\/\/polvo\.github\.io\/licitacoes\/$/);
     assert.doesNotMatch(t1, /Lista completa/);
     assert.doesNotMatch(t1 + t2, /Santa Maria|Panambi|painel|disputa\.exemplo/);
   });
@@ -604,6 +605,45 @@ describe('vocabulário', () => {
     assert.match(html, /R\$ 2,4 mi/);                            // soma do resumo
     assert.match(html, /<b>2<\/b><span>até 150 km/);
     assert.match(htmlDaLista([], { hoje: '2026-11-30', distanciaKm }), /Nenhuma licitação aberta/);
+    assert.doesNotMatch(html, /viewport|noindex|Salvar PDF/);      // o PDF não leva nada da web
+
+    const web = htmlDaLista([l('Esteio', '2026-12-01T08:00:00')], { hoje: '2026-11-30', distanciaKm, web: true });
+    assert.match(web, /<meta name="viewport"/);
+    assert.match(web, /<meta name="robots" content="noindex, nofollow">/);
+    assert.match(web, /<button class="imprimir" onclick="print\(\)">Salvar PDF<\/button>/);
+    assert.match(web, /max-width: 760px/);
+  });
+
+  test('página: grava, faz commit e push no repositório da lista; sem mudança, não comita', async () => {
+    const { execFileSync } = require('node:child_process');
+    const { publicarPagina } = require('./licitacoes-pdf');
+    const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'polvo-pagina-'));
+    const remoto = path.join(pasta, 'remoto.git'), clone = path.join(pasta, 'clone');
+    const git = (...a) => execFileSync('git', a, { encoding: 'utf8' }).trim();
+    git('init', '-q', '--bare', '-b', 'main', remoto);
+    git('clone', '-q', remoto, clone);
+    git('-C', clone, 'config', 'user.name', 'Teste');
+    git('-C', clone, 'config', 'user.email', 'teste@exemplo.invalid');
+    git('-C', clone, 'checkout', '-q', '-b', 'main');
+    const antes = process.env.LICITACOES_PAGINA_REPO;
+    try {
+      const opcoes = { hoje: '2026-11-30', distanciaKm };
+      delete process.env.LICITACOES_PAGINA_REPO;
+      assert.equal(await publicarPagina([], opcoes), null);                // desligada
+      process.env.LICITACOES_PAGINA_REPO = path.join(pasta, 'nao-existe');
+      await assert.rejects(publicarPagina([], opcoes), /não é um repositório git/);
+
+      process.env.LICITACOES_PAGINA_REPO = clone;
+      assert.equal(await publicarPagina([], opcoes), 'publicada');
+      assert.match(git('--git-dir', remoto, 'log', '--format=%s', 'main'), /^Licitações abertas em 2026-11-30$/);
+      assert.match(git('--git-dir', remoto, 'show', 'main:index.html'), /noindex/);
+      assert.equal(git('--git-dir', remoto, 'show', 'main:robots.txt'), 'User-agent: *\nDisallow: /');
+      assert.equal(await publicarPagina([], opcoes), 'sem mudança');
+      assert.equal(git('--git-dir', remoto, 'rev-list', '--count', 'main'), '1');
+    } finally {
+      if (antes == null) delete process.env.LICITACOES_PAGINA_REPO; else process.env.LICITACOES_PAGINA_REPO = antes;
+      fs.rmSync(pasta, { recursive: true, force: true });
+    }
   });
 
   test('distância de Porto Alegre pelo nome do município (com acento e apóstrofo)', () => {

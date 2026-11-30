@@ -30,7 +30,8 @@
        LICITACOES_WHATS           fone:chave do CallMeBot, vírgula entre
                                   vários (5551999990000:123456)
        LICITACOES_PDF_PASTA       salva ali o PDF do dia (server/licitacoes-pdf.js)
-       LICITACOES_PDF_LINK        link compartilhado dele, no fim do aviso
+       LICITACOES_PAGINA_REPO     publica a lista no GitHub Pages (clone local)
+       LICITACOES_LISTA_LINK      link da página, no fim do aviso
        PNCP_URL, LICITACOES_WHATS_URL, LICITACOES_PAUSA_MS   para os testes
 
    Uso no terminal:
@@ -333,14 +334,22 @@ async function rodar(avisar) {
     }
     reclassificar(classificar);
 
-    // PDF do dia (LICITACOES_PDF_PASTA) antes do aviso, que leva o link dele.
-    let arquivoPdf = null, erroPdf = '';
+    // PDF do dia (LICITACOES_PDF_PASTA) e página no GitHub (LICITACOES_PAGINA_REPO)
+    // antes do aviso, que leva o link da página. Falha aqui não para a busca.
+    const lista = abertasQueValem();
+    const opcoesLista = { hoje: agoraBrasilia().slice(0, 10), distanciaKm, uf: UF };
+    let arquivoPdf = null, pagina = null, erroPdf = '', erroPagina = '';
     try {
-      arquivoPdf = await pdf.gerarPdf(abertasQueValem(),
-        { hoje: agoraBrasilia().slice(0, 10), distanciaKm, uf: UF });
+      arquivoPdf = await pdf.gerarPdf(lista, opcoesLista);
     } catch (e) {
       erroPdf = `PDF: ${e.message}`;
       console.warn(`[licitacoes] ${erroPdf}`);
+    }
+    try {
+      pagina = await pdf.publicarPagina(lista, opcoesLista);
+    } catch (e) {
+      erroPagina = `página: ${e.message}`;
+      console.warn(`[licitacoes] ${erroPagina}`);
     }
 
     const avisadas = avisar ? await avisarNovas() : 0;
@@ -368,10 +377,11 @@ async function rodar(avisar) {
         resultados.lidos ? `${resultados.lidos} resultado(s) de item lido(s)` : '',
         resumidas ? `resumo de ${resumidas} resultado(s) no WhatsApp` : '',
         erroResultados,
-        erroPdf
+        erroPdf,
+        erroPagina
       ].filter(Boolean).join(' · ') || null, idBusca);
     return { lidas, candidatas: candidatas.size, novas, avisadas, segundos, produtos: idx ? idx.total : 0,
-             resultados: resultados.lidos, resumidas, pdf: arquivoPdf };
+             resultados: resultados.lidos, resumidas, pdf: arquivoPdf, pagina };
   } catch (e) {
     db.prepare(`UPDATE licitacoes_buscas SET fim = datetime('now'), situacao = 'erro', mensagem = ?
                 WHERE id = ?`).run(String(e.message).slice(0, 300), idBusca);
@@ -528,10 +538,10 @@ function abertasQueValem() {
     .filter(l => { const k = chaveDuplicada(l); return !vistas.has(k) && vistas.add(k); });
 }
 
-/* Rodapé do aviso com o link do PDF compartilhado no OneDrive. */
-function rodapePdf() {
-  const link = String(process.env.LICITACOES_PDF_LINK || '').trim();
-  return link ? `\n\nLista completa em PDF (${abertasQueValem().length} abertas): ${link}` : '';
+/* Rodapé do aviso com o link da lista completa (página no GitHub Pages). */
+function rodapeLista() {
+  const link = String(process.env.LICITACOES_LISTA_LINK || '').trim();
+  return link ? `\n\nLista completa (${abertasQueValem().length} abertas): ${link}` : '';
 }
 
 const cabecalho = (total, parte, partes) =>
@@ -565,7 +575,7 @@ async function avisarNovas() {
   const pendentes = [...porChave.values()];
   if (!pendentes.length) return 0;
 
-  const rodape = rodapePdf();
+  const rodape = rodapeLista();
   const grupos = [];
   let atual = null;
   for (const l of pendentes) {
@@ -926,6 +936,7 @@ async function principal() {
     `${r.avisadas} mandadas no WhatsApp (${r.segundos}s).`);
   // A lista inteira das que valem a pena (as mesmas regras do aviso).
   if (r.pdf) console.log(`PDF: ${r.pdf}`);
+  if (r.pagina) console.log(`Página no GitHub: ${r.pagina}`);
   const abertas = abertasQueValem();
   console.log(`\n${abertas.length} abertas que valem a pena:`);
   for (const l of abertas) {
