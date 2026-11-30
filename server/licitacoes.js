@@ -29,6 +29,8 @@
        LICITACOES_INTERVALO_HORAS de quanto em quanto tempo (24)
        LICITACOES_WHATS           fone:chave do CallMeBot, vírgula entre
                                   vários (5551999990000:123456)
+       LICITACOES_PDF_PASTA       salva ali o PDF do dia (server/licitacoes-pdf.js)
+       LICITACOES_PDF_LINK        link compartilhado dele, no fim do aviso
        PNCP_URL, LICITACOES_WHATS_URL, LICITACOES_PAUSA_MS   para os testes
 
    Uso no terminal:
@@ -41,6 +43,7 @@
 
 const { db } = require('./db');
 const catalogo = require('./catalogo-tray');
+const pdf = require('./licitacoes-pdf');
 
 const URL_PNCP = (process.env.PNCP_URL || 'https://pncp.gov.br/api').replace(/\/+$/, '');
 const URL_WHATS = process.env.LICITACOES_WHATS_URL || 'https://api.callmebot.com/whatsapp.php';
@@ -330,6 +333,16 @@ async function rodar(avisar) {
     }
     reclassificar(classificar);
 
+    // PDF do dia (LICITACOES_PDF_PASTA) antes do aviso, que leva o link dele.
+    let arquivoPdf = null, erroPdf = '';
+    try {
+      arquivoPdf = await pdf.gerarPdf(abertasQueValem(),
+        { hoje: agoraBrasilia().slice(0, 10), distanciaKm, uf: UF });
+    } catch (e) {
+      erroPdf = `PDF: ${e.message}`;
+      console.warn(`[licitacoes] ${erroPdf}`);
+    }
+
     const avisadas = avisar ? await avisarNovas() : 0;
 
     // Quem ganhou as que já fecharam. Falha aqui não derruba a busca: o que
@@ -354,10 +367,11 @@ async function rodar(avisar) {
           : idx.origem === 'copia' ? 'Tray fora: catálogo da última cópia' : '',
         resultados.lidos ? `${resultados.lidos} resultado(s) de item lido(s)` : '',
         resumidas ? `resumo de ${resumidas} resultado(s) no WhatsApp` : '',
-        erroResultados
+        erroResultados,
+        erroPdf
       ].filter(Boolean).join(' · ') || null, idBusca);
     return { lidas, candidatas: candidatas.size, novas, avisadas, segundos, produtos: idx ? idx.total : 0,
-             resultados: resultados.lidos, resumidas };
+             resultados: resultados.lidos, resumidas, pdf: arquivoPdf };
   } catch (e) {
     db.prepare(`UPDATE licitacoes_buscas SET fim = datetime('now'), situacao = 'erro', mensagem = ?
                 WHERE id = ?`).run(String(e.message).slice(0, 300), idBusca);
@@ -506,6 +520,20 @@ const relevante = l => l.itens_nossos >= MIN_ITENS || l.itens_nossos / (l.total_
 const chaveDuplicada = l => [l.id_pncp.split('-')[0],
   normalizar(l.objeto).replace(/^portal de compras publicas /, '').slice(0, 150), l.encerramento].join('|');
 
+/* As abertas que valem a pena, sem duplicadas, a que fecha antes primeiro:
+   a lista do PDF e do terminal (o aviso usa as mesmas regras, só das novas). */
+function abertasQueValem() {
+  const vistas = new Set();
+  return listar().filter(l => l.aberta && l.itens_nossos > 0 && l.situacao === 'nova' && relevante(l))
+    .filter(l => { const k = chaveDuplicada(l); return !vistas.has(k) && vistas.add(k); });
+}
+
+/* Rodapé do aviso com o link do PDF compartilhado no OneDrive. */
+function rodapePdf() {
+  const link = String(process.env.LICITACOES_PDF_LINK || '').trim();
+  return link ? `\n\nLista completa em PDF (${abertasQueValem().length} abertas): ${link}` : '';
+}
+
 const cabecalho = (total, parte, partes) =>
   `*Licitações novas no ${UF}* (${total})` + (partes > 1 ? ` · ${parte}/${partes}` : '');
 
@@ -537,11 +565,12 @@ async function avisarNovas() {
   const pendentes = [...porChave.values()];
   if (!pendentes.length) return 0;
 
+  const rodape = rodapePdf();
   const grupos = [];
   let atual = null;
   for (const l of pendentes) {
     const bloco = blocoDoAviso(l);
-    if (!atual || atual.tamanho + bloco.length + 2 > MAX_MENSAGEM - 60) {   // 60: cabeçalho
+    if (!atual || atual.tamanho + bloco.length + 2 > MAX_MENSAGEM - 60 - rodape.length) {   // 60: cabeçalho
       atual = { blocos: [], ids: [], tamanho: 0 };
       grupos.push(atual);
     }
@@ -554,7 +583,8 @@ async function avisarNovas() {
   let avisadas = 0;
   for (const [i, g] of grupos.entries()) {
     if (i) await esperar(PAUSA_MS * 6);           // o CallMeBot não gosta de rajada
-    const texto = cabecalho(pendentes.length, i + 1, grupos.length) + '\n\n' + g.blocos.join('\n\n');
+    const texto = cabecalho(pendentes.length, i + 1, grupos.length) + '\n\n' + g.blocos.join('\n\n') +
+      (i === grupos.length - 1 ? rodape : '');
     if (!await mandarWhats(texto)) break;
     for (const id of g.ids) marcar.run(id);
     avisadas += g.ids.length;
@@ -869,7 +899,8 @@ function mudarSituacao(id, situacao) {
 
 module.exports = {
   buscar, agendar, situacao, listar, itens, mudarSituacao, mandarWhats,
-  objetoInteressa, itemNosso, normalizar, distanciaKm, textoCertidoes, numeroDoBot, esperandoVaga, SITUACOES
+  abertasQueValem, objetoInteressa, itemNosso, normalizar, distanciaKm, textoCertidoes, numeroDoBot,
+  esperandoVaga, SITUACOES
 };
 
 /* ---- Terminal --------------------------------------------------------------- */
@@ -894,7 +925,8 @@ async function principal() {
   console.log(`${r.lidas} compras abertas lidas, ${r.candidatas} de limpeza, ${r.novas} novas, ${r.produtos} produtos da loja comparados, ` +
     `${r.avisadas} mandadas no WhatsApp (${r.segundos}s).`);
   // A lista inteira das que valem a pena (as mesmas regras do aviso).
-  const abertas = listar().filter(l => l.aberta && l.itens_nossos > 0 && l.situacao === 'nova' && relevante(l));
+  if (r.pdf) console.log(`PDF: ${r.pdf}`);
+  const abertas = abertasQueValem();
   console.log(`\n${abertas.length} abertas que valem a pena:`);
   for (const l of abertas) {
     console.log(`- ${dataCurta(l.encerramento)} | ${l.municipio}${distanciaTexto(l.municipio)} | ${l.itens_nossos}/${l.total_itens} nossos` +

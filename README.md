@@ -605,6 +605,12 @@ analisando, vamos participar, descartada, ganhamos, perdemos).
 - **Certidões:** `LICITACOES_CERTIDOES=CND Federal=2027-03-10;FGTS=...` no
   `.env`; a busca diária avisa 15, 7, 3 e 1 dia antes, no dia e todo dia
   depois de vencida.
+- **PDF do dia:** com `LICITACOES_PDF_PASTA` no `.env`, cada busca gera
+  "Licitações abertas no RS.pdf" (todas as abertas que valem a pena, por dia
+  de fechamento, com link do edital) pelo Edge em modo headless
+  (`server/licitacoes-pdf.js`). É sempre o mesmo arquivo, então um link de
+  compartilhamento do OneDrive continua valendo: cole em `LICITACOES_PDF_LINK`
+  e o aviso do WhatsApp termina com ele. Falha no PDF não para a busca.
 - **Vaga no CallMeBot:** quando ele lota, a ativação não devolve chave.
   `LICITACOES_ESPERA_VAGA=51 99692-1995` faz a busca diária olhar a página
   de ativação e avisar no WhatsApp quando o número do robô reaparecer (para
@@ -631,6 +637,8 @@ analisando, vamos participar, descartada, ganhamos, perdemos).
 | `LICITACOES_WHATS` | — | `fone:chave` do CallMeBot |
 | `LICITACOES_CNPJ` | — | CNPJ do Polvo, para o "Ganhamos!" do resumo |
 | `LICITACOES_CERTIDOES` | — | `Nome=AAAA-MM-DD;...` validade das certidões |
+| `LICITACOES_PDF_PASTA` | — | pasta do PDF diário (sem ela, não gera) |
+| `LICITACOES_PDF_LINK` | — | link compartilhado do PDF, no fim do aviso |
 | `LICITACOES_ESPERA_VAGA` | — | fones esperando vaga no CallMeBot (vírgula entre vários) |
 | `LICITACOES_MIN_ITENS` / `LICITACOES_MIN_PARTE` | `5` / `0.25` | o que vale aviso |
 | `LICITACOES_DIA_RESUMO` | `1` (segunda) | dia do resumo de resultados (0 = domingo) |

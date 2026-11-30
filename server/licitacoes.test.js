@@ -236,11 +236,13 @@ before(async () => {
       LICITACOES_WHATS: '5551999990000:chave123',
       LICITACOES_WHATS_URL: `http://127.0.0.1:${whatsFalso.address().port}/whatsapp.php`,
       LICITACOES_PAUSA_MS: '0',
-      LICITACOES_WHATS_MAX: '600',   // cabem 3 blocos curtos por mensagem
+      LICITACOES_WHATS_MAX: '660',   // cabem 3 blocos curtos + o link do PDF por mensagem
       LICITACOES_DIA_RESUMO: 'todos',     // resumo de resultados em qualquer dia
       LICITACOES_CNPJ: '37.418.777/0001-80',
       LICITACOES_AUTO: '0',
       LICITACOES_UF: 'RS',
+      LICITACOES_PDF_PASTA: '',          // sem Edge nos testes
+      LICITACOES_PDF_LINK: 'https://1drv.ms/f/teste',
       ERP_EMAIL: '', ERP_SENHA: '',
       BACKUP_AUTO: '0',
       LIMITE_CADASTRO: '500',
@@ -327,7 +329,7 @@ describe('busca no PNCP', () => {
 
     const t1 = p1.searchParams.get('text');
     assert.match(t1, /^\*Licitações novas no RS\* \(5\) · 1\/2\n/);
-    assert.ok(t1.length <= 600, String(t1.length));
+    assert.ok(t1.length <= 660, String(t1.length));
     assert.deepEqual(t1.match(/Cidade \d/g), ['Cidade 6', 'Cidade 7', 'Cidade 8']);
     assert.match(t1, /\(em 2 dias\)/);              // Cidade 6: emDias(6 - 4)
 
@@ -340,6 +342,9 @@ describe('busca no PNCP', () => {
     assert.match(t2, /\*Caxias do Sul\* \(~130 km\) · Pregão/);
     assert.match(t2, /\(em 10 dias\)/);
     assert.match(t2, /https:\/\/pncp\.gov\.br\/app\/editais\/88000000000100\/2026\/1/);
+    // O link do PDF vai só no fim da última mensagem.
+    assert.match(t2, /\n\nLista completa em PDF \(\d+ abertas\): https:\/\/1drv\.ms\/f\/teste$/);
+    assert.doesNotMatch(t1, /Lista completa/);
     assert.doesNotMatch(t1 + t2, /Santa Maria|Panambi|painel|disputa\.exemplo/);
   });
 
@@ -579,6 +584,26 @@ describe('vocabulário', () => {
         if (antes[k] == null) delete process.env[k]; else process.env[k] = antes[k];
       }
     }
+  });
+
+  test('PDF: separa por dia de fechamento, escapa o texto do órgão e resume', () => {
+    const { htmlDaLista } = require('./licitacoes-pdf');
+    const l = (municipio, encerramento, extra = {}) => ({ municipio, encerramento, modalidade: 'Pregão - Eletrônico',
+      objeto: '[Portal de Compras Públicas] - MATERIAL DE LIMPEZA <b>', total_itens: 10, itens_nossos: 8,
+      itens_me_epp: 0, valor_nosso: 25000, link_pncp: 'https://pncp.gov.br/app/editais/1/2026/1', ...extra });
+    const html = htmlDaLista([
+      l('Esteio', '2026-12-01T08:00:00'), l('Quaraí', '2026-12-01T09:00:00', { itens_me_epp: 3, valor_nosso: 2.4e6 }),
+      l('Caxias do Sul', '2026-12-04T14:00:00', { valor_nosso: null })
+    ], { hoje: '2026-11-30', distanciaKm });
+    assert.match(html, /Fecham amanhã · terça, 01\/12/);
+    assert.match(html, /Fecham em 4 dias · sexta, 04\/12/);
+    assert.equal(html.match(/class="dia"/g).length, 2);
+    assert.match(html, /Material de limpeza &lt;b&gt;/);       // sem o prefixo do portal, escapado
+    assert.doesNotMatch(html, /limpeza <b>/i);
+    assert.match(html, /região · Pregão Eletrônico/);
+    assert.match(html, /R\$ 2,4 mi/);                            // soma do resumo
+    assert.match(html, /<b>2<\/b><span>até 150 km/);
+    assert.match(htmlDaLista([], { hoje: '2026-11-30', distanciaKm }), /Nenhuma licitação aberta/);
   });
 
   test('distância de Porto Alegre pelo nome do município (com acento e apóstrofo)', () => {
