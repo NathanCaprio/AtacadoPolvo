@@ -547,6 +547,17 @@ function rodapeLista() {
 const cabecalho = (total, parte, partes) =>
   `*Licitações novas no ${UF}* (${total})` + (partes > 1 ? ` · ${parte}/${partes}` : '');
 
+/* Novas com item nosso, abertas, que ainda não foram para o WhatsApp. */
+function pendentesDeAviso() {
+  return db.prepare(`
+    SELECT id, id_pncp, municipio, modalidade, objeto, total_itens, itens_nossos, itens_me_epp,
+           valor_nosso, encerramento, valor_estimado, link_pncp, link_origem
+      FROM licitacoes
+     WHERE avisada = 0 AND itens_nossos > 0 AND encerramento > ? AND situacao = 'nova'
+     ORDER BY encerramento, id
+  `).all(agoraBrasilia()).filter(relevante);
+}
+
 /* Manda TODAS as novas com item nosso que ainda estão abertas (o WhatsApp é o
    único lugar onde a equipe vê a lista), a que fecha antes primeiro, juntando
    blocos até MAX_MENSAGEM caracteres por mensagem — o texto vai na URL do
@@ -557,13 +568,7 @@ const MAX_MENSAGEM = Number(process.env.LICITACOES_WHATS_MAX || 2000);
 
 async function avisarNovas() {
   if (!destinos().length) return 0;
-  const todas = db.prepare(`
-    SELECT id, id_pncp, municipio, modalidade, objeto, total_itens, itens_nossos, itens_me_epp,
-           valor_nosso, encerramento, valor_estimado, link_pncp, link_origem
-      FROM licitacoes
-     WHERE avisada = 0 AND itens_nossos > 0 AND encerramento > ? AND situacao = 'nova'
-     ORDER BY encerramento, id
-  `).all(agoraBrasilia()).filter(relevante);
+  const todas = pendentesDeAviso();
 
   // Duplicadas viram uma só; os ids de todas são marcados juntos.
   const porChave = new Map();
@@ -931,6 +936,10 @@ async function principal() {
   } catch (e) {
     if (avisar) await avisarFalha(e);
     throw e;
+  }
+  // Rodada diária sem nada novo: avisa, para o silêncio não parecer falha.
+  if (avisar && !r.avisadas && destinos().length && !pendentesDeAviso().length) {
+    await mandarWhats(`*Licitações no ${UF}:* nenhuma nova hoje.` + rodapeLista());
   }
   console.log(`${r.lidas} compras abertas lidas, ${r.candidatas} de limpeza, ${r.novas} novas, ${r.produtos} produtos da loja comparados, ` +
     `${r.avisadas} mandadas no WhatsApp (${r.segundos}s).`);

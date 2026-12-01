@@ -505,6 +505,27 @@ describe('busca no PNCP', () => {
     assert.match(whats.pedidos.at(-1).searchParams.get('text'), /busca de hoje falhou \(PNCP fora do ar/);
   });
 
+  test('rodada diária sem nada novo avisa "nenhuma nova hoje" (npm run licitacoes)', async () => {
+    const antes = whats.pedidos.length;
+    const saida = await new Promise(ok => {
+      const p = spawn(process.execPath, ['--no-warnings', path.join(__dirname, 'licitacoes.js')], {
+        env: { ...process.env, BANCO: banco,      // banco dos testes: tudo já foi avisado
+               TRAY_LOJA_URL: `http://127.0.0.1:${trayFalsa.address().port}`, CATALOGO_TRAY: copiaCatalogo,
+               PNCP_URL: `http://127.0.0.1:${pncpFalso.address().port}/api`, LICITACOES_PAUSA_MS: '0',
+               LICITACOES_WHATS: '5551999990000:chave123',
+               LICITACOES_WHATS_URL: `http://127.0.0.1:${whatsFalso.address().port}/whatsapp.php`,
+               LICITACOES_PDF_PASTA: '', LICITACOES_PAGINA_REPO: '', LICITACOES_UF: 'RS',
+               LICITACOES_LISTA_LINK: 'https://polvo.github.io/licitacoes/' },
+        stdio: 'ignore'
+      });
+      p.on('exit', codigo => ok(codigo));
+    });
+    assert.equal(saida, 0);
+    assert.ok(whats.pedidos.length > antes);
+    const texto = whats.pedidos.at(-1).searchParams.get('text');
+    assert.match(texto, /^\*Licitações no RS:\* nenhuma nova hoje\.\n\nLista completa \(\d+ abertas\): https:\/\/polvo/);
+  });
+
   test('o PNCP só recebe GET', () => {
     assert.ok(pncp.chamadas.length > 0);
     assert.deepEqual([...new Set(pncp.chamadas.map(([m]) => m))], ['GET']);
