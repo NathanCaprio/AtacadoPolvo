@@ -334,7 +334,8 @@ const SIGLAS = new Set(['tnt', 'pvc', 'pead', 'abs', 'led', 'uv', 'epi', 'pp', '
    está aqui sai sem acento; o nome manual do painel resolve o resto.     */
 const semAcento = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '');
 const ACENTOS = Object.fromEntries(`
-  ação ácido água águas álcool algodão alumínio amônia aplicações automático
+  ação aço ácido água águas álcool algodão alumínio amônia aplicações automático
+  combustível pressão sedução ypê
   automática bacteriológico campeão cáustica cáustico cerâmica chá chão café
   cafés clássico descartável descartáveis doméstica doméstico econômico
   econômica elástico elétrico escovão esfregão espátula etílico extensão

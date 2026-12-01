@@ -299,7 +299,7 @@ describe('catálogo do ERP', () => {
     assert.equal(cat.produtos.length, 6);
 
     const detergente = cat.produtos.find(p => p.id === '7891');
-    assert.equal(detergente.nome, 'Detergente Neutro 500ml Ype');
+    assert.equal(detergente.nome, 'Detergente Neutro 500ml Ypê');
     assert.equal(detergente.cat, 'limpeza');
     assert.equal(detergente.desc, 'Detergentes');
     assert.equal(detergente.caixa, 'Unidade');
@@ -407,7 +407,7 @@ describe('catálogo do ERP', () => {
     const lista = (await admin('/api/admin/produtos')).dados.produtos;
     const det = lista.find(p => p.erpId === ID);
     assert.deepEqual([det.id, det.nomeErp, det.nomeAuto, det.nome, det.grupo],
-      ['7891', 'DETERGENTE NEUTRO 500ML YPE', 'Detergente Neutro 500ml Ype', '', 'Limpeza']);
+      ['7891', 'DETERGENTE NEUTRO 500ML YPE', 'Detergente Neutro 500ml Ypê', '', 'Limpeza']);
 
     const r = await admin(caminho, { metodo: 'PUT', corpo: {
       nome: '  Detergente Neutro Ypê 500 ml ',
@@ -439,11 +439,11 @@ describe('catálogo do ERP', () => {
     assert.equal(inexistente.status, 404);
 
     // Nome igual ao automático não prende; vazio nos dois volta ao automático.
-    const igual = await admin(caminho, { metodo: 'PUT', corpo: { nome: 'Detergente Neutro 500ml Ype' } });
+    const igual = await admin(caminho, { metodo: 'PUT', corpo: { nome: 'Detergente Neutro 500ml Ypê' } });
     assert.equal(igual.dados.nome, '');
     await admin(caminho, { metodo: 'PUT', corpo: { nome: '', descricao: '' } });
     p = await ver();
-    assert.equal(p.nome, 'Detergente Neutro 500ml Ype');
+    assert.equal(p.nome, 'Detergente Neutro 500ml Ypê');
     assert.equal(p.texto, undefined);
 
     // Nada disso chega ao ERP: só a sincronização, que é login e leitura.
