@@ -23,10 +23,12 @@ npm run fotos  # busca foto para quem não tem no ERP (ver server/fotos.js)
 npm run tema-zip  # empacota tray-tema/ em tray-tema.zip para subir na Tray
 npm run lp        # monta as landing pages da Tray (tray-tema/lp/*.json -> lp/dist/)
 npm run licitacoes  # busca licitações abertas no RS (PNCP) e avisa no WhatsApp (--sem-aviso, --teste-whats)
+npm run produtos-tray # semanal: produtos novos do ERP -> planilha da Tray + vínculo + aviso no WhatsApp (--sem-aviso)
 ```
-Sincronização com o ERP **desligada** desde 02/10/2026 (o Empresarius bloqueou
-por excesso de chamadas; credenciais comentadas no `.env`). Não religar: o
-catálogo passa a vir da Tray, que tem integração nativa com o Empresarius.
+Sincronização do site com o ERP **desligada** desde 02/10/2026 (o Empresarius
+bloqueou por excesso de chamadas). Não religar: `ERP_AUTO=0` no `.env` é
+obrigatório enquanto `ERP_EMAIL`/`ERP_SENHA` estiverem lá (usados só pelo robô
+semanal de produtos, que faz poucas chamadas). O catálogo vem da Tray.
 
 ## Onde fica cada coisa
 | Quero mudar... | Arquivo |
@@ -46,6 +48,7 @@ catálogo passa a vir da Tray, que tem integração nativa com o Empresarius.
 | Pop-up do cupom de 1ª compra | `assets/js/cupom.js` (valor/liga-desliga em `config.js`; rota `POST /api/cupom`) |
 | Orçamento enviado ao cliente (link público, cliente edita/aprova) | editor em `assets/js/admin.js` (`#editor-proposta`); página `orcamento.js`; rotas `/api/proposta/:token` e `/api/admin/orcamentos/:id/proposta` |
 | Robô de licitações (PNCP, aviso no WhatsApp; a aba do painel existe mas a equipe não usa) | `server/licitacoes.js` (que compra entra: `TIPOS`/`PALAVRAS_OBJETO`/`IGNORAR_OBJETO`); "item nosso" = casa com produto da loja Tray, `server/catalogo-tray.js` (API pública `/web_api/products`); `npm run licitacoes`; roda todo dia 8h pelo Agendador do Windows. Ver README "Licitações" |
+| Robô semanal de produtos ERP → Tray (planilha de importação + vínculo + aviso no WhatsApp) | `server/produtos-tray.js` (lê o ERP com `lerErp` de `server/erp.js`; planilha "Polvo - ERP" em `server/planilha-tray.js`, a mesma da ferramenta manual `tray-tema/ferramentas/planilha-produtos.js`); Agendador seg 7h30. A integração do Empresarius não cria produto na Tray e a API da Tray exige chave de Parcerias: por isso planilha. Ver README "Produtos na Tray" |
 | Rotas/validação/rate limit da API | `server/api.js` |
 | Auditoria do painel (quem fez o quê) | `registrar()` em `server/api.js` → tabela `auditoria` (`server/db.js`); rótulos em `ACAO` (`admin.js`). Ação admin nova que muda/exporta dado deve chamar `registrar()` |
 | Senha (scrypt), sessão, cookie | `server/auth.js` |
@@ -69,4 +72,6 @@ Cada página tem seu JS homônimo em `assets/js/`.
 - **CSP sem `unsafe-inline`** (script e style): nada de `style=""`, `<style>` ou `<script>` inline no HTML nem em `innerHTML`. Ajuste pontual = classe `u-*` (CSS seção 35); valor calculado = `el.style.setProperty`. `testes/estilos.test.js` trava.
 - **API recusa POST/PUT/PATCH/DELETE com `Origin`/`Sec-Fetch-Site` de outro site** (403). Fetch do front é same-origin, então não afeta.
 - **ERP: só login e GET.** Nunca chamar rota que grave no Empresarius; `server/erp.test.js` trava isso.
+  Única exceção (autorizada pelo usuário em 01/12/2026): o vínculo DE>PARA Tray↔ERP em `server/produtos-tray.js`,
+  só com par único por código; desligado enquanto `METODO_VINCULO` estiver vazio.
 - Textos, nomes de funções e comentários são em **português**; mantenha o padrão.

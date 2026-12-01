@@ -648,6 +648,41 @@ analisando, vamos participar, descartada, ganhamos, perdemos).
 | `LICITACOES_MIN_ITENS` / `LICITACOES_MIN_PARTE` | `5` / `0.25` | o que vale aviso |
 | `LICITACOES_DIA_RESUMO` | `1` (segunda) | dia do resumo de resultados (0 = domingo) |
 
+### Produtos na Tray (robô semanal)
+
+`server/produtos-tray.js` acha os produtos ativos do Empresarius que ainda não
+estão na loja Tray. A integração nativa Tray↔Empresarius só vincula e manda
+preço, estoque e pedidos; ela não cria produto na Tray. Cadastrar pela API da
+Tray exige chave do setor de Parcerias, que a loja não tem. Por isso o robô
+monta a planilha e a equipe importa.
+
+- **Quando:** tarefa "Atacado Polvo - Produtos Tray" no Agendador do Windows
+  (segunda, 7h30; roda assim que o PC liga se perdeu o horário). À mão:
+  `npm run produtos-tray` (`-- --sem-aviso` não manda WhatsApp).
+- **ERP:** login, `GET Produtos/List?origem=M&situacao=A`, `GET Tray/Produtos`
+  e a ficha de cada produto novo (para a foto; no máximo 60, 2 s entre chamadas).
+  Precisa de `ERP_EMAIL`/`ERP_SENHA` **e `ERP_AUTO=0`** no `.env`. Sem a trava, o
+  `npm start` volta a sincronizar o site com o ERP.
+- **Novos** = ativos sem vínculo e sem produto na Tray com a Referência igual
+  ao código ou ao código de barras. Saem em `importar-AAAA-MM-DD.xlsx` em
+  `PRODUTOS_TRAY_PASTA` (padrão `dados/produtos-tray/`), no modelo
+  "Polvo - ERP". Nome automático (`nomeSite`, ou o do painel em
+  `produtos_site`), categoria pelo grupo, peso e medidas estimados pelo nome.
+  A foto só entra se for JPEG, porque a Tray descarta WebP/PNG pelo link.
+  Sem preço no ERP, o produto fica fora e aparece no aviso.
+- **Importar:** painel da Tray → Importar produtos do Excel → modelo
+  "Polvo - ERP", identificador = Referência. Confira os nomes antes: em 27/11
+  foram ~25 acertos à mão. Enquanto não importar, o produto volta na semana
+  seguinte.
+- **Vínculo:** produto da Tray sem vínculo cuja Referência é o código de
+  exatamente 1 ativo do ERP. É a única escrita no ERP fora do "só login e
+  GET" (autorizada em 01/12/2026). Fica **desligado** enquanto
+  `METODO_VINCULO` estiver vazio no topo do arquivo, porque o método HTTP de
+  `Tray/Produtos/Vincule/:id?trayId=` ainda não foi conferido na aba Rede ao
+  salvar um vínculo na tela. Desligado, o aviso só diz quantos vincular na tela.
+- **Para cadastrar direto (sem planilha):** pedir consumer_key/secret ao setor
+  de Parcerias da Tray (parceria "Pontual", até 2 lojas).
+
 ### Testes
 
 ```bash

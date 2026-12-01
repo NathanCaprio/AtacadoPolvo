@@ -201,3 +201,13 @@ maior; quem já está na loja é atualizado (mesma Referência), não duplica.
   Enviadas **na ficha** de cada produto (`/admin/products/<id>/edit`, `input[type=file]` + Salvar,
   `PUT /admin/api/products/<id>` 200), sem push (o link do GitHub só vale depois do push).
   Os 30 sem foto foram acrescentados a `produtos-sem-foto-tray.csv`.
+
+## 01/12/2026: robô semanal (`npm run produtos-tray`)
+- Faz sozinho a parte de "achar os novos" de 27/11 (sem navegador): `server/produtos-tray.js` lê o ERP
+  (login + `Produtos/List` + `Tray/Produtos` + ficha dos novos), monta `importar-AAAA-MM-DD.xlsx` no
+  modelo "Polvo - ERP" e avisa no WhatsApp. Agendador: segunda 7h30. Detalhes no README "Produtos na Tray".
+- Falta gente: importar a planilha no painel (Importar produtos do Excel) e conferir os nomes.
+- Código da tela Lojas Virtuais → Tray do Empresarius (01/12/2026): só há `Tray/Produtos` (lista),
+  `Tray/Produtos/Vincule/<idErp>?trayId=<idTray>` (vincular), `Tray/Produtos/Vincule/<idErp>` (desvincular)
+  e `Tray/Produtos/VinculeIA` (botão "vincular com IA" para todos). Nenhuma rota manda produto para a Tray.
+- Vínculo pelo robô: autorizado, mas desligado até conferir o método HTTP (`METODO_VINCULO`).

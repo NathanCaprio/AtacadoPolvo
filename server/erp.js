@@ -674,7 +674,16 @@ function desligarItem(item) {
   return r.changes > 0;
 }
 
+/* Para o robô semanal de produtos na Tray (server/produtos-tray.js): mesma
+   sessão e mesmas regras de nome/categoria. A única escrita no ERP que ele
+   faz (o vínculo DE>PARA) fica lá, não aqui. */
+async function autorizacaoErp() {
+  if (!token || Date.now() > tokenVence - 5 * 60 * 1000) await entrar();
+  return 'Bearer ' + token;
+}
+
 module.exports = {
   sincronizar, agendar, situacao, configurado, arquivosPublicos, ORIGEM_FOTOS, PASTA_FOTOS,
-  produtosParaPainel, ajustarProduto, ligacoesCalculadora, ligarItem, desligarItem
+  produtosParaPainel, ajustarProduto, ligacoesCalculadora, ligarItem, desligarItem,
+  lerErp: ler, autorizacaoErp, URL_ERP, nomeSite, chave, fotosValidas, GRUPOS
 };
