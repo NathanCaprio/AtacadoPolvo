@@ -210,4 +210,10 @@ maior; quem já está na loja é atualizado (mesma Referência), não duplica.
 - Código da tela Lojas Virtuais → Tray do Empresarius (01/12/2026): só há `Tray/Produtos` (lista),
   `Tray/Produtos/Vincule/<idErp>?trayId=<idTray>` (vincular), `Tray/Produtos/Vincule/<idErp>` (desvincular)
   e `Tray/Produtos/VinculeIA` (botão "vincular com IA" para todos). Nenhuma rota manda produto para a Tray.
-- Vínculo pelo robô: autorizado, mas desligado até conferir o método HTTP (`METODO_VINCULO`).
+- Vínculo pelo robô: ligado em 03/12/2026 (`PUT Tray/Produtos/Vincule/<idErp>?trayId=<idTray>`, conferido na aba Rede).
+
+## Feito em 03/12/2026: +5 pelo robô — loja com 1.144
+- `npm run produtos-tray` achou 5 novos (Pulverizador de Pressão 1,5L, Escova Limpa Grelha, Funil Combustível,
+  Embalagem Alumínio 1150ml Levequente 100un, Sacola para Assados 100un), nenhum com foto. Importados pelo modelo
+  "Polvo - ERP": 5 importados, 0 erros. Vínculo: 1 pela tela (para conferir a chamada) + 4 pelo robô; 0 pendentes.
+- Usuário do ERP do robô = o do site (`nathan.caprio@hotmail.com`), com Estoque + Lojas Virtuais → Tray → Produtos.

@@ -676,10 +676,13 @@ monta a planilha e a equipe importa.
   seguinte.
 - **Vínculo:** produto da Tray sem vínculo cuja Referência é o código de
   exatamente 1 ativo do ERP. É a única escrita no ERP fora do "só login e
-  GET" (autorizada em 01/12/2026). Fica **desligado** enquanto
-  `METODO_VINCULO` estiver vazio no topo do arquivo, porque o método HTTP de
-  `Tray/Produtos/Vincule/:id?trayId=` ainda não foi conferido na aba Rede ao
-  salvar um vínculo na tela. Desligado, o aviso só diz quantos vincular na tela.
+  GET" (autorizada em 01/12/2026). É a mesma chamada da tela, conferida na aba
+  Rede em 03/12/2026: `PUT Tray/Produtos/Vincule/<idErp>?trayId=<idTray>`, sem
+  corpo. Por isso o produto importado é vinculado na rodada seguinte, ou na
+  hora com `npm run produtos-tray -- --sem-aviso` logo depois de importar. O
+  usuário do ERP precisa de Lojas Virtuais → Tray → Produtos nas permissões
+  (sem isso, 403). `METODO_VINCULO = ''` desliga o vínculo, e aí o aviso só diz
+  quantos vincular na tela.
 - **Para cadastrar direto (sem planilha):** pedir consumer_key/secret ao setor
   de Parcerias da Tray (parceria "Pontual", até 2 lojas).
 

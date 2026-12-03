@@ -9,7 +9,7 @@
    - novo = ativo do ERP sem vínculo e sem Referência igual na Tray (código
      ou código de barras); sem preço fica fora da planilha;
    - vínculo só com par único (código repetido no ERP = ambíguo);
-   - com o vínculo desligado, o ERP só recebe login e GET;
+   - o ERP só recebe login, GET e o PUT do vínculo dos pares únicos;
    - a planilha sai como XLSX na pasta configurada.
    ========================================================================= */
 
@@ -63,6 +63,9 @@ before(async () => {
     if (req.method === 'GET' && req.url === '/api/Produtos/List?origem=M&situacao=A') return json(ATIVOS);
     if (req.method === 'GET' && req.url === '/api/Tray/Produtos') return json(TRAY);
     if (req.method === 'GET' && req.url.startsWith('/api/Produtos/Mercadorias/')) return json({ produtosFotos: [] });
+    if (req.method === 'PUT' && req.url.startsWith('/api/Tray/Produtos/Vincule/')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end('{"message":"ok"}');
+    }
     res.writeHead(404); res.end();
   });
   await new Promise(r => servidor.listen(0, '127.0.0.1', r));
@@ -88,18 +91,22 @@ test('rodada: novos na planilha, pares únicos para vincular, ERP só com login 
   assert.deepEqual(r.ambiguos.map(t => t.id), ['t3']);
   assert.deepEqual(r.semPar.map(t => t.id), ['t4']);
 
-  assert.equal(r.vinculoLigado, false);
-  assert.deepEqual(r.vinculados, []);
-  for (const [metodo, url] of chamadas) {
-    assert.ok(metodo === 'GET' || url === '/api/Auth/Login', `chamada proibida ao ERP: ${metodo} ${url}`);
-  }
+  // A única escrita no ERP: PUT do vínculo, só nos pares únicos.
+  assert.equal(r.vinculoLigado, true);
+  assert.equal(r.vinculados.length, 2);
+  assert.deepEqual(r.falhasVinculo, []);
+  const escritas = chamadas.filter(([metodo, url]) => !(metodo === 'GET' || url === '/api/Auth/Login'));
+  assert.deepEqual(escritas, [
+    ['PUT', '/api/Tray/Produtos/Vincule/naoligado?trayId=t2'],
+    ['PUT', '/api/Tray/Produtos/Vincule/porbarras?trayId=t5']
+  ]);
 
   assert.ok(r.arquivo && r.arquivo.startsWith(process.env.PRODUTOS_TRAY_PASTA));
   assert.equal(fs.readFileSync(r.arquivo).subarray(0, 2).toString(), 'PK');
 
   const msg = robo.resumo(r);
   assert.match(msg, /1 produto\(s\) novo\(s\)/);
-  assert.match(msg, /2 na Tray sem vínculo/);
+  assert.match(msg, /2 vinculado\(s\) no Empresarius/);
   assert.match(msg, /1 sem preço/);
 });
 
@@ -117,6 +124,6 @@ test('comparar: dois da Tray no mesmo produto do ERP não vinculam', () => {
   assert.deepEqual(r.ambiguos.map(t => t.id), ['t2']);
 });
 
-test('vínculo automático continua desligado até o método ser conferido', () => {
-  assert.equal(robo.METODO_VINCULO, '');
+test('vínculo usa o mesmo método da tela do Empresarius (PUT, conferido em 03/12/2026)', () => {
+  assert.equal(robo.METODO_VINCULO, 'PUT');
 });

@@ -73,5 +73,5 @@ Cada página tem seu JS homônimo em `assets/js/`.
 - **API recusa POST/PUT/PATCH/DELETE com `Origin`/`Sec-Fetch-Site` de outro site** (403). Fetch do front é same-origin, então não afeta.
 - **ERP: só login e GET.** Nunca chamar rota que grave no Empresarius; `server/erp.test.js` trava isso.
   Única exceção (autorizada pelo usuário em 01/12/2026): o vínculo DE>PARA Tray↔ERP em `server/produtos-tray.js`,
-  só com par único por código; desligado enquanto `METODO_VINCULO` estiver vazio.
+  só com par único por código (`PUT Tray/Produtos/Vincule/<idErp>?trayId=<idTray>`, o mesmo da tela); `server/produtos-tray.test.js` trava isso.
 - Textos, nomes de funções e comentários são em **português**; mantenha o padrão.

@@ -22,9 +22,10 @@
       código de barras) de exatamente 1 ativo do ERP que ainda não está
       vinculado a outro. É a ÚNICA escrita no ERP fora da regra "só login e
       GET", autorizada pelo usuário em 01/12/2026, e só vale com par único.
-      Fica desligada enquanto METODO_VINCULO estiver vazio: o método HTTP da
-      tela ainda não foi conferido (DevTools → Rede, ao salvar um vínculo na
-      tela). Desligada, o robô só lista os pares no resumo.
+      É a mesma chamada da tela Lojas Virtuais → Tray → Produtos (conferida na
+      aba Rede em 03/12/2026): PUT Tray/Produtos/Vincule/<idErp>?trayId=<idTray>,
+      sem corpo, resposta {"message":"ok"}. METODO_VINCULO = '' desliga e o
+      robô só lista os pares no resumo.
    4. Resumo no WhatsApp (os mesmos números do robô de licitações).
 
    Variáveis (.env):
@@ -51,10 +52,9 @@ const { db } = require('./db');
 const { mandarWhats } = require('./licitacoes');
 const { gtinValido, nomesUnicos, planilha } = require('./planilha-tray');
 
-/* Método HTTP de Tray/Produtos/Vincule/:idErp?trayId=... Vazio = vínculo
-   automático desligado. Preencher só depois de ver na aba Rede o que a tela
-   do Empresarius manda ao salvar um vínculo (e rodar os testes). */
-const METODO_VINCULO = '';
+/* Método HTTP de Tray/Produtos/Vincule/:idErp?trayId=..., o mesmo que a tela
+   do Empresarius manda ao salvar um vínculo. Vazio = vínculo desligado. */
+const METODO_VINCULO = 'PUT';
 
 const RAIZ = path.join(__dirname, '..');
 const PASTA = () => process.env.PRODUTOS_TRAY_PASTA || path.join(RAIZ, 'dados', 'produtos-tray');
@@ -216,6 +216,7 @@ async function rodar({ avisar = true, log = console.log } = {}) {
       try { await vincularUm(par); feitos.push(par); }
       catch (e) { falhas.push(par); log(`vínculo ${par.tray.referencia}: ${e.message}`); }
     }
+    if (vincular.length) log(`Vinculados no Empresarius: ${feitos.length} de ${vincular.length}`);
   }
 
   const r = {
