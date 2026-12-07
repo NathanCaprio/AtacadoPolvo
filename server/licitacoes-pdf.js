@@ -164,14 +164,20 @@ function acharEdge() {
 async function gerarPdf(lista, opcoes) {
   const pasta = process.env.LICITACOES_PDF_PASTA;
   if (!pasta) return null;
+  return imprimirPdf(htmlDaLista(lista, opcoes), path.join(pasta, `Licitações abertas no ${opcoes.uf || 'RS'}.pdf`));
+}
+
+/* Imprime um HTML em PDF pelo Edge e devolve o destino (também usado pelo
+   robô de concorrência, server/concorrencia.js). Lança erro.              */
+async function imprimirPdf(conteudo, destino) {
   const edge = acharEdge();
   if (!edge) throw new Error('Edge não encontrado (defina LICITACOES_EDGE)');
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'polvo-pdf-'));
   try {
-    const html = path.join(tmp, 'licitacoes.html');
-    const pdf = path.join(tmp, 'licitacoes.pdf');
-    fs.writeFileSync(html, htmlDaLista(lista, opcoes));
+    const html = path.join(tmp, 'pagina.html');
+    const pdf = path.join(tmp, 'pagina.pdf');
+    fs.writeFileSync(html, conteudo);
     await new Promise((ok, falha) => execFile(edge, [
       '--headless=new', '--disable-gpu', '--no-pdf-header-footer', '--no-first-run',
       `--user-data-dir=${path.join(os.tmpdir(), 'polvo-edge-pdf')}`,
@@ -179,8 +185,7 @@ async function gerarPdf(lista, opcoes) {
     ], { timeout: 90 * 1000, windowsHide: true }, e => e && !fs.existsSync(pdf) ? falha(e) : ok()));
     if (!fs.existsSync(pdf) || fs.statSync(pdf).size < 1000) throw new Error('o Edge não gerou o PDF');
 
-    fs.mkdirSync(pasta, { recursive: true });
-    const destino = path.join(pasta, `Licitações abertas no ${opcoes.uf || 'RS'}.pdf`);
+    fs.mkdirSync(path.dirname(destino), { recursive: true });
     fs.copyFileSync(pdf, destino);                     // aberto no leitor? lança EBUSY
     return destino;
   } finally {
@@ -209,4 +214,4 @@ async function publicarPagina(lista, opcoes) {
   return 'publicada';
 }
 
-module.exports = { htmlDaLista, gerarPdf, publicarPagina };
+module.exports = { htmlDaLista, gerarPdf, imprimirPdf, publicarPagina };

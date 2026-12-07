@@ -648,6 +648,81 @@ analisando, vamos participar, descartada, ganhamos, perdemos).
 | `LICITACOES_MIN_ITENS` / `LICITACOES_MIN_PARTE` | `5` / `0.25` | o que vale aviso |
 | `LICITACOES_DIA_RESUMO` | `1` (segunda) | dia do resumo de resultados (0 = domingo) |
 
+### Concorrência (robô de preços)
+
+`server/concorrencia.js` compara os preços da curva A com os da concorrência
+e manda um relatório a cada 14 dias no WhatsApp (os mesmos números do
+`LICITACOES_WHATS`), com o PDF completo na pasta `CONCORRENCIA_PDF_PASTA`.
+
+- **O que comparar:** `concorrencia/pares.csv` (abre no Excel). Uma linha por
+  par "produto nosso x produto do concorrente", com o ID de cada lado, o tipo
+  (`mesmo` = mesmo produto e embalagem; `similar` = outra marca) e a coluna
+  **Conferido** (`não` tira o par da conta). O robô não casa produtos sozinho:
+  o nome engana (ex.: "sabão em pó" x sabão em barra), então quem monta e
+  confere os pares é a equipe. Linha sem concorrente só guarda o histórico do
+  nosso preço. A curva A inicial (50 itens) foi escolhida por categoria,
+  porque a API da Tray não mostra vendas.
+- **Concorrente lido pelo site:** Jale Distribuidora (POA, loja Tray, mesma
+  API pública `/web_api/products/:id` da nossa). O Atacadão foi tirado em
+  01/12/2026: atacarejo não é do nosso porte. Os outros de POA (CleanX, Clean
+  RS, Rossel, DS, AG, Portal, Genial, Dos Anjos, Limpar) não mostram preço no
+  site. A Aster tem catálogo, mas a página só carrega no navegador. A busca
+  do Mercado Livre exige login.
+- **Pesquisa manual (lojas do nosso porte):** concorrente direto, como a Tudo
+  Limpo (Av. Bento Gonçalves, 5993, quase em frente à nossa), não publica
+  preço; o catálogo dela no Vendizap está suspenso. A equipe pede orçamento
+  pelo WhatsApp ou visita a loja, e anota na planilha, na linha do produto:
+  **Preço anotado** (`13,90`) e **Data da anotação** (`25/11/2026`); em
+  **Produto no concorrente**, o nome do produto de lá; em **Tipo**, `mesmo`
+  ou `similar`. Qualquer nome na coluna Concorrente que não seja loja lida
+  pelo site vira pesquisa manual; concorrente novo é só linha nova na
+  planilha. O preço entra no histórico no dia da anotação (anotação nova não
+  apaga a anterior do banco). Anotação com mais de 45 dias
+  (`CONCORRENCIA_VALIDADE_PESQUISA`) sai da conta, e o relatório pede para
+  refazer; loja sem nenhum preço anotado também aparece no aviso. No
+  relatório, as lojas de pesquisa manual vêm primeiro, com a data da
+  pesquisa. A planilha já tem 22 itens da curva A para a Tudo Limpo.
+- **Rodar:** `npm run concorrencia` (coleta; manda o relatório se já deu 14
+  dias), `-- --relatorio` (manda agora), `-- --sem-aviso` (não manda nada nem
+  conta como relatório).
+- **Quando:** tarefa "Atacado Polvo - Concorrencia" no Agendador do Windows,
+  segunda e quinta às 8h30 (roda quando o PC liga se perdeu o horário). Cada
+  rodada grava os preços do dia em `concorrencia_precos`. Se um concorrente
+  baixou 10% ou mais desde a coleta anterior, avisa na hora, uma vez só.
+- **Como compara:** par `mesmo` pelo preço; par `similar` pelo preço por
+  metro, litro, kg, folha ou unidade tirado do nome (`embalagem()`; "Rolão
+  300m c/8" = 2.400 m). Embalagens que não se comparam aparecem no PDF em
+  "sem comparação". O índice de cada loja separa mesmo produto de similar
+  (marca diferente distorce a média). Até 3% = empate. Promoção vale quando
+  aparece no site; frete e desconto no Pix não entram.
+- **Página do relatório (GitHub Pages, cifrada):** igual à lista de licitações,
+  o relatório vira página para celular, com botão "Salvar PDF", no mesmo
+  repositório (`precos/index.html`), e o link vai na 2ª linha do WhatsApp (o
+  resumo fica em até 700 caracteres, porque mensagem mais longa chegava
+  cortada e levava o link junto). Como o
+  repositório é público e o relatório mostra a nossa estratégia de preço, a
+  página publicada é só uma casca com o conteúdo cifrado (AES-256-GCM). A chave
+  (`CONCORRENCIA_CHAVE`) vai no link, depois do `#`, parte que o navegador não
+  manda ao servidor. Quem acha a página ou olha o repositório sem o link
+  completo não lê nada. Para invalidar links antigos (por exemplo, um link
+  vazado), troque a chave no `.env`: o próximo relatório sai com link novo.
+  Sem chave válida, o robô não publica.
+- **Falhas:** concorrente fora do ar não para o relatório (vale o último
+  preço conhecido, com aviso); depois de 3 falhas seguidas o robô deixa a
+  loja para a próxima rodada. Se não conseguir ler a nossa loja, a rodada
+  falha e avisa no WhatsApp.
+
+| Variável | Padrão | O que faz |
+|---|---|---|
+| `CONCORRENCIA_PARES` | `concorrencia/pares.csv` | planilha de pares |
+| `CONCORRENCIA_PDF_PASTA` | — | pasta do PDF do relatório (sem ela, não gera) |
+| `CONCORRENCIA_DIAS_RELATORIO` | `14` | dias entre relatórios |
+| `CONCORRENCIA_ALERTA_PCT` | `10` | queda do concorrente que avisa na hora |
+| `CONCORRENCIA_VALIDADE_PESQUISA` | `45` | dias que um preço anotado à mão vale |
+| `CONCORRENCIA_LINK` | — | endereço da página (`https://nathancaprio.github.io/licitacoes/precos/`) |
+| `CONCORRENCIA_CHAVE` | — | chave da página cifrada (32 bytes, base64url; sem ela, não publica) |
+| `CONCORRENCIA_PAGINA_REPO` | `LICITACOES_PAGINA_REPO` | clone local do repositório da página |
+
 ### Produtos na Tray (robô semanal)
 
 `server/produtos-tray.js` acha os produtos ativos do Empresarius que ainda não
@@ -685,6 +760,37 @@ monta a planilha e a equipe importa.
   quantos vincular na tela.
 - **Para cadastrar direto (sem planilha):** pedir consumer_key/secret ao setor
   de Parcerias da Tray (parceria "Pontual", até 2 lojas).
+
+### Clientes parados (robô semanal)
+
+`server/clientes-parados.js` acha quem comprava com frequência e sumiu, para a
+equipe ligar ou mandar mensagem.
+
+- **Quando:** tarefa "Atacado Polvo - Clientes Parados" no Agendador do
+  Windows (segunda, 9h; roda assim que o PC liga se perdeu o horário). À mão:
+  `npm run clientes-parados` (`-- --sem-aviso` não manda WhatsApp).
+- **ERP:** login, `GET PedidosVendas/List?emissaoInicio=..&emissaoFim=..` (12
+  meses) e `GET Pessoas/ListClientes` (telefone de reserva). O usuário do ERP
+  precisa de Vendas → Pedidos e Cadastros → Pessoas nas permissões (liberadas
+  em 03/12/2026). O Empresarius só tem vendas desde 25/08/2026.
+- **Regra:** cliente fixo = compras em 3 dias diferentes ou mais. Parado = sem
+  comprar há mais que o dobro do intervalo médio dele, com piso de 21 dias
+  (`CLIENTES_PARADOS_MIN_DIAS`). Fora da conta: cancelado, transferência
+  entre lojas e o CNPJ do Polvo. Venda de balcão sem cadastro não aparece.
+- **Saída:** `clientes-parados-AAAA-MM-DD.xlsx` em `CLIENTES_PARADOS_PASTA`
+  (padrão `dados/clientes-parados/`), do maior gasto por mês para o menor, com
+  telefone, contato, última compra e coluna "Retorno (anotar)". "Novo" = cruzou
+  o limite nos últimos 7 dias.
+- **Página no celular:** a mesma lista vai para o GitHub Pages
+  (`CLIENTES_PARADOS_LINK`, pasta `clientes/` do repositório da lista de
+  licitações), **cifrada** como a do robô de preços (`server/pagina-cifrada.js`):
+  o repositório é público, então só abre com a chave que vai no link do
+  WhatsApp (`#k=...`, `CLIENTES_PARADOS_CHAVE`). Cada cliente tem botões de
+  ligar, WhatsApp e e-mail, e o topo tem "Baixar planilha (Excel)" (o xlsx vai
+  embutido na página). Sem chave válida, não publica e o aviso volta a citar a
+  planilha. O texto do WhatsApp nunca leva telefone nem CNPJ.
+- **Escola municipal e órgão público** param quando acaba o empenho ou o
+  contrato: a conversa é sobre renovação, não oferta.
 
 ### Testes
 

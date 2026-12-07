@@ -257,6 +257,34 @@ db.exec(`
     avisadas   INTEGER,
     mensagem   TEXT
   );
+
+  -- Preços coletados pelo robô de concorrência (server/concorrencia.js): um
+  -- por produto, loja e dia (a coleta repetida no mesmo dia sobrescreve).
+  -- loja: polvo, jale, atacadao. preco NULL = o produto sumiu do site.
+  CREATE TABLE IF NOT EXISTS concorrencia_precos (
+    dia        TEXT NOT NULL,                 -- AAAA-MM-DD, Brasília
+    loja       TEXT NOT NULL,
+    ref        TEXT NOT NULL,                 -- id do produto na loja
+    nome       TEXT,
+    preco      REAL,
+    disponivel INTEGER NOT NULL DEFAULT 1,
+    alertado   INTEGER NOT NULL DEFAULT 0,    -- queda de preço já avisada no WhatsApp
+    PRIMARY KEY (dia, loja, ref)
+  );
+
+  CREATE TABLE IF NOT EXISTS concorrencia_rodadas (
+    id        INTEGER PRIMARY KEY,
+    dia       TEXT NOT NULL,                 -- AAAA-MM-DD, Brasília
+    inicio    TEXT NOT NULL DEFAULT (datetime('now')),
+    fim       TEXT,
+    situacao  TEXT NOT NULL DEFAULT 'rodando' CHECK (situacao IN ('rodando','ok','erro')),
+    pares     INTEGER,                        -- pares lidos da planilha
+    lidos     INTEGER,                        -- preços lidos nas lojas
+    falhas    INTEGER,
+    alertas   INTEGER,
+    relatorio INTEGER NOT NULL DEFAULT 0,     -- 1 = mandou o relatório quinzenal
+    mensagem  TEXT
+  );
 `);
 
 /* Registro de auditoria. adminEmail 'terminal' = comando do server/cli.js. */

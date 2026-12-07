@@ -23,7 +23,9 @@ npm run fotos  # busca foto para quem não tem no ERP (ver server/fotos.js)
 npm run tema-zip  # empacota tray-tema/ em tray-tema.zip para subir na Tray
 npm run lp        # monta as landing pages da Tray (tray-tema/lp/*.json -> lp/dist/)
 npm run licitacoes  # busca licitações abertas no RS (PNCP) e avisa no WhatsApp (--sem-aviso, --teste-whats)
+npm run concorrencia  # preços da concorrência; relatório a cada 14 dias no WhatsApp (--relatorio, --sem-aviso)
 npm run produtos-tray # semanal: produtos novos do ERP -> planilha da Tray + vínculo + aviso no WhatsApp (--sem-aviso)
+npm run clientes-parados # semanal: clientes fixos que pararam de comprar -> planilha + aviso no WhatsApp (--sem-aviso)
 ```
 Sincronização do site com o ERP **desligada** desde 02/10/2026 (o Empresarius
 bloqueou por excesso de chamadas). Não religar: `ERP_AUTO=0` no `.env` é
@@ -48,7 +50,9 @@ semanal de produtos, que faz poucas chamadas). O catálogo vem da Tray.
 | Pop-up do cupom de 1ª compra | `assets/js/cupom.js` (valor/liga-desliga em `config.js`; rota `POST /api/cupom`) |
 | Orçamento enviado ao cliente (link público, cliente edita/aprova) | editor em `assets/js/admin.js` (`#editor-proposta`); página `orcamento.js`; rotas `/api/proposta/:token` e `/api/admin/orcamentos/:id/proposta` |
 | Robô de licitações (PNCP, aviso no WhatsApp; a aba do painel existe mas a equipe não usa) | `server/licitacoes.js` (que compra entra: `TIPOS`/`PALAVRAS_OBJETO`/`IGNORAR_OBJETO`); "item nosso" = casa com produto da loja Tray, `server/catalogo-tray.js` (API pública `/web_api/products`); `npm run licitacoes`; roda todo dia 8h pelo Agendador do Windows. Ver README "Licitações" |
+| Robô de preços da concorrência (relatório a cada 14 dias no WhatsApp + PDF + página cifrada no GitHub Pages, chave no `#` do link) | `server/concorrencia.js`; pares "nosso x concorrente" em `concorrencia/pares.csv` (a equipe confere no Excel; o robô não casa sozinho); lê Jale (Tray) pelo site; lojas do nosso porte (Tudo Limpo) por pesquisa manual, com colunas "Preço anotado" e "Data da anotação" na planilha; `npm run concorrencia` (`--relatorio`, `--sem-aviso`); Agendador seg/qui 8h30. Ver README "Concorrência" |
 | Robô semanal de produtos ERP → Tray (planilha de importação + vínculo + aviso no WhatsApp) | `server/produtos-tray.js` (lê o ERP com `lerErp` de `server/erp.js`; planilha "Polvo - ERP" em `server/planilha-tray.js`, a mesma da ferramenta manual `tray-tema/ferramentas/planilha-produtos.js`); Agendador seg 7h30. A integração do Empresarius não cria produto na Tray e a API da Tray exige chave de Parcerias: por isso planilha. Ver README "Produtos na Tray" |
+| Robô semanal de clientes parados (fixo = 3+ compras; parado = sem comprar há > 2x o intervalo dele) | `server/clientes-parados.js` (lê `PedidosVendas/List` e `Pessoas/ListClientes`; planilha em `CLIENTES_PARADOS_PASTA` + página cifrada no GitHub Pages com o link no WhatsApp, via `server/pagina-cifrada.js`, a mesma do robô de preços; texto do WhatsApp sem telefone/CNPJ); Agendador seg 9h. Ver README "Clientes parados" |
 | Rotas/validação/rate limit da API | `server/api.js` |
 | Auditoria do painel (quem fez o quê) | `registrar()` em `server/api.js` → tabela `auditoria` (`server/db.js`); rótulos em `ACAO` (`admin.js`). Ação admin nova que muda/exporta dado deve chamar `registrar()` |
 | Senha (scrypt), sessão, cookie | `server/auth.js` |
