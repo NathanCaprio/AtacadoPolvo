@@ -733,7 +733,8 @@ monta a planilha e a equipe importa.
 
 - **Quando:** tarefa "Atacado Polvo - Produtos Tray" no Agendador do Windows
   (segunda, 7h30; roda assim que o PC liga se perdeu o horário). À mão:
-  `npm run produtos-tray` (`-- --sem-aviso` não manda WhatsApp).
+  `npm run produtos-tray`. Não manda WhatsApp (decisão de 07/12/2026): o
+  resumo sai só na tela; falha ou rodada perdida o vigia avisa.
 - **ERP:** login, `GET Produtos/List?origem=M&situacao=A`, `GET Tray/Produtos`
   e a ficha de cada produto novo (para a foto; no máximo 60, 2 s entre chamadas).
   Precisa de `ERP_EMAIL`/`ERP_SENHA` **e `ERP_AUTO=0`** no `.env`. Sem a trava, o
@@ -742,7 +743,9 @@ monta a planilha e a equipe importa.
   ao código ou ao código de barras. Saem em `importar-AAAA-MM-DD.xlsx` em
   `PRODUTOS_TRAY_PASTA` (padrão `dados/produtos-tray/`), no modelo
   "Polvo - ERP". Nome automático (`nomeSite`, ou o do painel em
-  `produtos_site`), categoria pelo grupo, peso e medidas estimados pelo nome.
+  `produtos_site`; "s/ Po G" vira "sem Pó G"), categoria pelo grupo, peso e
+  medidas estimados pelo nome (papel higiênico em rolo pelos metros e rolos,
+  não pelo "18g" da gramatura).
   A foto só entra se for JPEG, porque a Tray descarta WebP/PNG pelo link.
   Sem preço no ERP, o produto fica fora e aparece no aviso.
 - **Importar:** painel da Tray → Importar produtos do Excel → modelo
@@ -791,6 +794,42 @@ equipe ligar ou mandar mensagem.
   planilha. O texto do WhatsApp nunca leva telefone nem CNPJ.
 - **Escola municipal e órgão público** param quando acaba o empenho ou o
   contrato: a conversa é sobre renovação, não oferta.
+
+### Vigia dos robôs
+
+`server/vigia.js` confere todo dia se os 4 robôs do Agendador rodaram e
+terminaram bem depois do último horário de cada um, e avisa no WhatsApp (os
+números do `LICITACOES_WHATS`) só quando algo deu errado. Os robôs já avisam
+quando falham, mas não quando nem chegam a rodar nem quando o processo morre
+no meio (janela do console fechada, PC desligado): em 07/12/2026, Licitações
+e Produtos Tray foram mortos assim às 9h31 sem aviso nenhum.
+
+- **Registro:** cada robô rodado pelo terminal/Agendador grava início e fim
+  (`ok`/`erro` + mensagem) na tabela `robos_rodadas`, por
+  `registrarRodada()` de `server/rodadas.js`. Robô novo agendado: embrulhar
+  o `require.main === module` dele assim e pôr uma linha em `ROBOS`
+  (`server/vigia.js`), com o mesmo horário do gatilho.
+- **Problemas:** não rodou desde o horário (com 2 h de folga); começou e não
+  terminou (mais de 2 h como `rodando`); falhou sem rodada boa depois; tarefa
+  desativada ou apagada no Agendador. O vigia lê o Agendador pelo PowerShell
+  para dizer o último resultado (ex.: "interrompido: janela fechada ou PC
+  desligado"); rodada que não gravou no banco e que o Agendador diz que
+  terminou bem conta como ok.
+- **Quando:** tarefa "Atacado Polvo - Vigia", todo dia às 12h, **sem**
+  "executar assim que possível": no boot os robôs atrasados rodam juntos e o
+  vigia veria todos rodando. Se o PC ligou há menos de 10 min, espera.
+- **Silêncio:** sem problema, não manda nada, menos na segunda-feira
+  (`VIGIA_DIA_RESUMO`, 0 = domingo, -1 desliga), quando manda "tudo certo"
+  com a última rodada boa de cada um: assim o vigia parado também aparece.
+  A mesma mensagem não sai duas vezes no mesmo dia.
+- **Rodar:** `npm run vigia` (`-- --sem-aviso` só mostra na tela).
+- **Sem janela:** desde 07/12/2026 as 5 tarefas "Atacado Polvo - *" rodam
+  `conhost.exe --headless "C:\Program Files\nodejs\node.exe" ...`, sem a
+  janela preta que alguém podia fechar. Efeito colateral: o Agendador passa a
+  mostrar sempre 0 (o conhost não repassa o código do node), então quem diz
+  se a rodada deu certo é o banco (`robos_rodadas`), e o "terminou bem" do
+  Agendador só vale para robô que nunca gravou rodada. Para ver a saída de
+  um robô, rode pelo `npm run`.
 
 ### Testes
 

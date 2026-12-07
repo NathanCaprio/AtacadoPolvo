@@ -78,7 +78,7 @@ after(() => {
 });
 
 test('rodada: novos na planilha, pares únicos para vincular, ERP só com login e GET', async () => {
-  const r = await robo.rodar({ avisar: false, log: () => {} });
+  const r = await robo.rodar({ log: () => {} });
 
   assert.deepEqual(r.novos.map(i => i.ref), ['1234']);
   assert.equal(r.novos[0].categoria, 'Limpeza');
@@ -126,4 +126,20 @@ test('comparar: dois da Tray no mesmo produto do ERP não vinculam', () => {
 
 test('vínculo usa o mesmo método da tela do Empresarius (PUT, conferido em 03/12/2026)', () => {
   assert.equal(robo.METODO_VINCULO, 'PUT');
+});
+
+test('nome: "s/ Po g" vira "sem Pó G" (acerto que era feito à mão)', () => {
+  const { nomeSite } = require('./erp');
+  assert.equal(nomeSite('CAIXA DE LUVA DE VINIL S/ PO G VABENE 100UN'), 'Caixa de Luva de Vinil sem Pó G Vabene 100un');
+  assert.equal(nomeSite('LUVA LATEX C/ PO M'), 'Luva Látex com Pó M');
+  assert.equal(nomeSite('SABAO EM PO 1KG'), 'Sabão em Po 1kg');   // PO sozinho continua sem acento
+});
+
+test('peso: papel em rolo pelos metros e rolos, não pela gramatura ("18g")', () => {
+  const { pesoGramas } = require('./planilha-tray');
+  assert.equal(pesoGramas('Papel Higiênico Rolão Polvo Branco Luxo 8 Rolos 300m 18g'), 4660);
+  assert.equal(pesoGramas('Papel Higiênico Rolão Polvo Folha Dupla Extra Luxo 8 Rolos 300m'), 7780);
+  assert.equal(pesoGramas('Papel Higiênico Rolão 300m c/8 Rolos'), 4660);
+  assert.equal(pesoGramas('Dispenser Papel Higiênico Rolão 300m 500m Branco Street'), 300);
+  assert.equal(pesoGramas('Detergente 5L'), 5400);
 });

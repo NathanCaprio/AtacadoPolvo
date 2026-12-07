@@ -956,5 +956,8 @@ async function principal() {
 }
 
 if (require.main === module) {
-  principal().catch(e => { console.error(e.message); process.exit(1); });
+  // O teste do WhatsApp não é rodada: não conta para o vigia (server/vigia.js).
+  const { registrarRodada } = require('./rodadas');
+  (process.argv.includes('--teste-whats') ? principal() : registrarRodada('licitacoes', principal))
+    .catch(e => { console.error(e.message); process.exit(1); });
 }

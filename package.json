@@ -18,7 +18,8 @@
     "licitacoes": "node --env-file-if-exists=.env server/licitacoes.js",
     "concorrencia": "node --env-file-if-exists=.env server/concorrencia.js",
     "produtos-tray": "node --env-file-if-exists=.env server/produtos-tray.js",
-    "clientes-parados": "node --env-file-if-exists=.env server/clientes-parados.js"
+    "clientes-parados": "node --env-file-if-exists=.env server/clientes-parados.js",
+    "vigia": "node --env-file-if-exists=.env server/vigia.js"
   },
   "engines": {
     "node": ">=22.9"

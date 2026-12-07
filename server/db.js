@@ -285,6 +285,19 @@ db.exec(`
     relatorio INTEGER NOT NULL DEFAULT 0,     -- 1 = mandou o relatório quinzenal
     mensagem  TEXT
   );
+
+  -- Cada rodada de robô pelo terminal/Agendador (server/rodadas.js), lida pelo
+  -- vigia (server/vigia.js). 'rodando' que nunca fecha = processo morto no meio.
+  -- robo 'vigia' = a própria conferência; mensagem = o que ela mandou.
+  CREATE TABLE IF NOT EXISTS robos_rodadas (
+    id        INTEGER PRIMARY KEY,
+    robo      TEXT NOT NULL,
+    inicio    TEXT NOT NULL,                  -- ISO UTC
+    fim       TEXT,
+    situacao  TEXT NOT NULL DEFAULT 'rodando' CHECK (situacao IN ('rodando','ok','erro')),
+    mensagem  TEXT
+  );
+  CREATE INDEX IF NOT EXISTS robos_rodadas_inicio ON robos_rodadas (robo, inicio);
 `);
 
 /* Registro de auditoria. adminEmail 'terminal' = comando do server/cli.js. */

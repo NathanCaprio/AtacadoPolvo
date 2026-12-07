@@ -668,5 +668,6 @@ async function principal() {
 }
 
 if (require.main === module) {
-  principal().catch(e => { console.error(e.message); process.exit(1); });
+  require('./rodadas').registrarRodada('concorrencia', principal)
+    .catch(e => { console.error(e.message); process.exit(1); });
 }

@@ -25,6 +25,12 @@ function gtinValido(c) {
 function pesoGramas(nome) {
   const n = nome.toUpperCase().replace(',', '.');
   let m;
+  // Papel higiênico em rolo: o "18g" do nome é gramatura (g/m²), não peso.
+  // ~1,9 g por metro de rolo de 10 cm (folha dupla ~3,2) + embalagem.
+  if (/PAPEL HIGI|ROL[AÃ]O/.test(n) && !/DISPENSER|SUPORTE/.test(n) && (m = n.match(/(\d+)\s*M\b/))) {
+    const rolos = +(n.match(/(\d+)\s*ROLOS?\b/) || n.match(/C\/\s*(\d+)\b/) || [0, 1])[1];
+    return Math.round(rolos * +m[1] * (/FOLHA DUPLA|\bF\.\s?D\b/.test(n) ? 3.2 : 1.9) + 100);
+  }
   if ((m = n.match(/(\d+(?:\.\d+)?)\s*(L|LT|LTS|LITROS?)\b/))) return Math.round(+m[1] * 1080);
   if ((m = n.match(/(\d+(?:\.\d+)?)\s*ML\b/))) return Math.round(+m[1] * 1.15 + 20);
   if ((m = n.match(/(\d+(?:\.\d+)?)\s*KG\b/))) return Math.round(+m[1] * 1050);

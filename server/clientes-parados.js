@@ -277,7 +277,7 @@ module.exports = { rodar, analisar, resumo, planilha, htmlPagina, publicarPagina
 
 if (require.main === module) {
   const avisar = !process.argv.includes('--sem-aviso');
-  rodar({ avisar }).catch(async e => {
+  require('./rodadas').registrarRodada('clientes-parados', () => rodar({ avisar })).catch(async e => {
     console.error(e.message);
     if (avisar) await mandarWhats(`*Robô de clientes parados:* a rodada da semana falhou (${String(e.message).slice(0, 150)}).`).catch(() => {});
     process.exit(1);

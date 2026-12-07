@@ -365,7 +365,10 @@ function nomeSite(bruto) {
     if (SIGLAS.has(p)) return p.toUpperCase();                         // TNT, PVC
     if (i > 0 && PALAVRA_MINUSCULA.has(p)) return p;
     return maiuscula(p);
-  }).join(' ');
+  }).join(' ')
+    // "s/ Po g" -> "sem Pó G" (PO sozinho fica fora do ACENTOS; depois de c/ ou s/ é pó).
+    .replace(/(^| )([cs])\/ Po(?= |$)(?: (p|m|g|gg|xg|xgg)(?= |$))?/gi,
+      (_, antes, cs, tam) => `${antes}${cs.toLowerCase() === 'c' ? 'com' : 'sem'} Pó${tam ? ' ' + tam.toUpperCase() : ''}`);
 }
 
 /* "SAPONACEOS" -> "Saponáceos" */

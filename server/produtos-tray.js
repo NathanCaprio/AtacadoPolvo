@@ -26,7 +26,8 @@
       aba Rede em 03/12/2026): PUT Tray/Produtos/Vincule/<idErp>?trayId=<idTray>,
       sem corpo, resposta {"message":"ok"}. METODO_VINCULO = '' desliga e o
       robô só lista os pares no resumo.
-   4. Resumo no WhatsApp (os mesmos números do robô de licitações).
+   4. Resumo só na tela: sem WhatsApp, por decisão do usuário (07/12/2026).
+      Falha ou rodada que não aconteceu o vigia avisa (server/vigia.js).
 
    Variáveis (.env):
        ERP_EMAIL / ERP_SENHA     usuário do ERP (o mesmo do site)
@@ -36,11 +37,9 @@
        PRODUTOS_TRAY_PASTA       onde salvar a planilha (padrão dados/produtos-tray)
        PRODUTOS_TRAY_MAX_FICHAS  fichas lidas por rodada (60)
        PRODUTOS_TRAY_PAUSA_MS    pausa entre chamadas ao ERP (2000)
-       LICITACOES_WHATS          números do aviso
 
    Uso:
-       npm run produtos-tray                 rodada completa com aviso
-       npm run produtos-tray -- --sem-aviso  sem WhatsApp
+       npm run produtos-tray                 rodada completa
    ========================================================================= */
 
 'use strict';
@@ -49,7 +48,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const erp = require('./erp');
 const { db } = require('./db');
-const { mandarWhats } = require('./licitacoes');
 const { gtinValido, nomesUnicos, planilha } = require('./planilha-tray');
 
 /* Método HTTP de Tray/Produtos/Vincule/:idErp?trayId=..., o mesmo que a tela
@@ -166,7 +164,7 @@ async function vincularUm({ tray, erp: p }) {
 
 /* ---- Rodada ------------------------------------------------------------------- */
 
-async function rodar({ avisar = true, log = console.log } = {}) {
+async function rodar({ log = console.log } = {}) {
   if (!erp.configurado()) throw new Error('Defina ERP_EMAIL e ERP_SENHA no .env (e ERP_AUTO=0; veja o topo de server/produtos-tray.js).');
   const pausa = PAUSA_MS();
 
@@ -224,7 +222,7 @@ async function rodar({ avisar = true, log = console.log } = {}) {
     vincular, vinculados: feitos, falhasVinculo: falhas, ambiguos, semPar,
     vinculoLigado: !!METODO_VINCULO
   };
-  if (avisar) r.avisado = await mandarWhats(resumo(r));
+  log(resumo(r));
   return r;
 }
 
@@ -252,10 +250,8 @@ module.exports = { rodar, comparar, itemPlanilha, resumo, METODO_VINCULO };
 /* ---- Terminal --------------------------------------------------------------- */
 
 if (require.main === module) {
-  const avisar = !process.argv.includes('--sem-aviso');
-  rodar({ avisar }).catch(async e => {
+  require('./rodadas').registrarRodada('produtos-tray', () => rodar()).catch(e => {
     console.error(e.message);
-    if (avisar) await mandarWhats(`*Robô de produtos da Tray:* a rodada da semana falhou (${String(e.message).slice(0, 150)}).`).catch(() => {});
     process.exit(1);
   });
 }
