@@ -333,6 +333,8 @@ describe('busca no PNCP', () => {
     assert.ok(t1.length <= 660, String(t1.length));
     assert.deepEqual(t1.match(/Cidade \d/g), ['Cidade 6', 'Cidade 7', 'Cidade 8']);
     assert.match(t1, /\(em 2 dias\)/);              // Cidade 6: emDias(6 - 4)
+    assert.match(t1, /\*Cidade 6\*[^\n]* · \*DISPENSA\*\n/);   // selo da dispensa
+    assert.doesNotMatch(t1, /· Dispensa/);
 
     const t2 = p2.searchParams.get('text');
     assert.match(t2, /^\*Licitações novas no RS\* \(5\) · 2\/2\n/);
@@ -340,7 +342,7 @@ describe('busca no PNCP', () => {
     // (R$ 110) = só os 2 itens nossos: 10 un x R$ 5,50 cada.
     assert.match(t2, /2 de 3 itens nossos \(R\$ 110\) · 2 só ME\/EPP/);
     assert.match(t2, /edital R\$ 12 mil/);
-    assert.match(t2, /\*Caxias do Sul\* \(~130 km\) · Pregão/);
+    assert.match(t2, /\*Caxias do Sul\* \(~130 km\) · Pregão - Eletrônico\n/);   // pregão sem selo
     assert.match(t2, /\(em 10 dias\)/);
     assert.match(t2, /https:\/\/pncp\.gov\.br\/app\/editais\/88000000000100\/2026\/1/);
     // O link da lista vai só no fim da última mensagem.

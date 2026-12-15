@@ -504,9 +504,12 @@ function reaisCurto(v) {
 /* Um bloco por licitação. Sem o link da disputa (a página do edital no PNCP
    aponta para ele): cada caractere conta para caber mais por mensagem.
    "(R$ 380 mil)" é o valor só dos itens nossos; o do edital inteiro vem
-   depois, como referência.                                               */
+   depois, como referência. Dispensa leva selo (*DISPENSA*): fica aberta só uns 3 dias
+   úteis e some no meio dos pregões.                                      */
+const ehDispensa = m => /^dispensa/i.test(String(m || '').trim());
 const blocoDoAviso = l => [
-  `*${l.municipio}*${distanciaTexto(l.municipio)} · ${l.modalidade}`,
+  `*${l.municipio}*${distanciaTexto(l.municipio)} · ` +
+    (ehDispensa(l.modalidade) ? '*DISPENSA*' : l.modalidade),
   l.objeto.length > 110 ? l.objeto.slice(0, 107) + '...' : l.objeto,
   `${l.itens_nossos} de ${l.total_itens} itens nossos` +
     (l.valor_nosso ? ` (${reaisCurto(l.valor_nosso)})` : '') +
