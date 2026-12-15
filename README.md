@@ -795,9 +795,38 @@ equipe ligar ou mandar mensagem.
 - **Escola municipal e órgão público** param quando acaba o empenho ou o
   contrato: a conversa é sobre renovação, não oferta.
 
+### Vendas por vendedor
+
+`server/vendas-vendedores.js` monta uma página com quanto cada vendedor
+vendeu, para o gestor acompanhar sem abrir o ERP.
+
+- **Quando:** tarefa "Atacado Polvo - Vendas" no Agendador (seg a sáb, 7h45).
+  À mão: `npm run vendas` (`-- --aviso` manda o resumo no WhatsApp hoje;
+  `-- --sem-aviso` só grava o HTML local, sem publicar).
+- **ERP:** login e `GET PedidosVendas/List` (12 meses), uma chamada por rodada.
+  Conta pedidos de venda não cancelados pela data de emissão; fora:
+  transferência entre lojas e o CNPJ do Polvo. Vendedor = `vendedoresRazaoSocial`
+  do pedido; pedido sem vendedor vira a linha "Sem vendedor" (em dez/2026,
+  ~30% do valor: vale cobrar o preenchimento no ERP).
+- **Página:** abas "Este mês" (comparado com o mesmo pedaço do mês passado),
+  "Último dia", "Semana passada", "Mês passado" e "Mês a mês" (12 meses). Cada
+  período tem indicadores (vendido, pedidos, ticket, clientes novos, dias com
+  venda, comissão), gráfico de vendas por dia, maiores clientes e formas de
+  pagamento. Cada vendedor mostra valor, pedidos, ticket médio, clientes, %
+  do total, comissão, maior pedido e listas que abrem com clientes, pedidos
+  (nº, data, cliente, valor, pagamento) e formas de pagamento. "Mês a mês" tem
+  gráfico, valor, pedidos e ticket por mês. Tudo vem da mesma chamada ao ERP.
+  Abas e gráficos são só CSS (a página cifrada não roda script).
+- **Saída:** `dados/vendas/vendas-vendedores.html` (`VENDAS_PASTA`) aberto,
+  neste PC; e a mesma página **cifrada** no GitHub Pages, pasta `vendas/` do
+  repositório da lista de licitações (`VENDAS_LINK` + `VENDAS_CHAVE`, como a
+  de clientes parados). O link é fixo: dá para salvar nos favoritos.
+- **WhatsApp:** só na segunda, com o ranking da semana passada, o total do mês
+  e o link. Sem nome de cliente. Falha não avisa direto: o vigia avisa.
+
 ### Vigia dos robôs
 
-`server/vigia.js` confere todo dia se os 4 robôs do Agendador rodaram e
+`server/vigia.js` confere todo dia se os 5 robôs do Agendador rodaram e
 terminaram bem depois do último horário de cada um, e avisa no WhatsApp (os
 números do `LICITACOES_WHATS`) só quando algo deu errado. Os robôs já avisam
 quando falham, mas não quando nem chegam a rodar nem quando o processo morre

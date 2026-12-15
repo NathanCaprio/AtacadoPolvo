@@ -19,6 +19,7 @@
     "concorrencia": "node --env-file-if-exists=.env server/concorrencia.js",
     "produtos-tray": "node --env-file-if-exists=.env server/produtos-tray.js",
     "clientes-parados": "node --env-file-if-exists=.env server/clientes-parados.js",
+    "vendas": "node --env-file-if-exists=.env server/vendas-vendedores.js",
     "vigia": "node --env-file-if-exists=.env server/vigia.js"
   },
   "engines": {

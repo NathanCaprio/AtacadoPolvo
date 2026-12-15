@@ -44,6 +44,7 @@ const tarefas = (extra = {}) => Object.fromEntries(require('./vigia').ROBOS.map(
 // Todos rodaram bem na segunda 07/12 de manhã.
 const SEGUNDA_OK = [
   rodada('produtos-tray', em('2026-12-07', 7, 30)),
+  rodada('vendas', em('2026-12-07', 7, 45)),
   rodada('licitacoes', em('2026-12-07', 8)),
   rodada('concorrencia', em('2026-12-07', 8, 30)),
   rodada('clientes-parados', em('2026-12-07', 9))
@@ -84,12 +85,13 @@ test('horário cobrado: o último que já passou da folga de 2 h', () => {
 test('tudo rodado depois do horário = sem problema', () => {
   assert.deepEqual(problemas(vigia.conferir(SEGUNDA_OK, em('2026-12-07', 12), tarefas())), {});
   // Terça: licitações precisa da de terça; os semanais seguem valendo.
-  assert.deepEqual(problemas(vigia.conferir(SEGUNDA_OK, em('2026-12-08', 12), {})), { licitacoes: 'nao-rodou' });
+  assert.deepEqual(problemas(vigia.conferir(SEGUNDA_OK, em('2026-12-08', 12), {})), { licitacoes: 'nao-rodou', vendas: 'nao-rodou' });
 });
 
 test('não rodou, morreu no meio, falhou; rodando há pouco é ok', () => {
   const agora = em('2026-12-07', 12);
   const rodadas = [
+    rodada('vendas', em('2026-12-07', 7, 45)),
     rodada('licitacoes', em('2026-12-07', 9, 31), 'rodando'),          // janela fechada
     rodada('concorrencia', em('2026-12-07', 11, 30), 'rodando'),       // ainda rodando
     rodada('clientes-parados', em('2026-12-07', 9), 'erro', 'ERP fora do ar')
@@ -122,7 +124,7 @@ test('Agendador: tarefa desativada ou apagada avisa; resultado bom cobre rodada 
     'produtos-tray': { resultado: 0x41301 }
   });
   const c = vigia.conferir([], agora, ag2);
-  assert.deepEqual(problemas(c), { licitacoes: 'nao-rodou', 'clientes-parados': 'nao-rodou' });
+  assert.deepEqual(problemas(c), { licitacoes: 'nao-rodou', 'clientes-parados': 'nao-rodou', vendas: 'nao-rodou' });
   assert.match(vigia.textoAviso(c, agora), /Agendador: interrompido: janela fechada ou PC desligado \(seg 07\/12 9h31\)/);
 
   // Robô que já grava rodadas: o 0 do Agendador (conhost --headless devolve
@@ -133,7 +135,7 @@ test('Agendador: tarefa desativada ou apagada avisa; resultado bom cobre rodada 
 
 test('silêncio sem problema; "tudo certo" só na segunda', () => {
   assert.match(vigia.textoAviso(vigia.conferir(SEGUNDA_OK, em('2026-12-07', 12), {}), em('2026-12-07', 12)), /tudo certo/);
-  const terca = [...SEGUNDA_OK, rodada('licitacoes', em('2026-12-08', 8))];
+  const terca = [...SEGUNDA_OK, rodada('vendas', em('2026-12-08', 7, 45)), rodada('licitacoes', em('2026-12-08', 8))];
   assert.equal(vigia.textoAviso(vigia.conferir(terca, em('2026-12-08', 12), {}), em('2026-12-08', 12)), null);
 });
 
@@ -141,7 +143,7 @@ test('rodar: manda no WhatsApp uma vez por dia a mesma mensagem', async () => {
   const agora = em('2026-12-08', 12);
   const r1 = await vigia.rodar({ agoraMs: agora, agendador: {} });
   assert.equal(r1.mandou, true);
-  assert.match(enviadas.at(-1), /^\*Vigia dos robôs:\* 4 robôs com problema/);
+  assert.match(enviadas.at(-1), /^\*Vigia dos robôs:\* 5 robôs com problema/);
   const r2 = await vigia.rodar({ agoraMs: agora + H, agendador: {} });
   assert.equal(r2.mandou, false);
   assert.equal(r2.jaMandada, true);

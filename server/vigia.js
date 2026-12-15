@@ -42,7 +42,8 @@ const ROBOS = [
   { id: 'licitacoes', nome: 'Licitações', tarefa: 'Atacado Polvo - Licitacoes', dias: [0, 1, 2, 3, 4, 5, 6], hora: 8, minuto: 0, comando: 'npm run licitacoes' },
   { id: 'concorrencia', nome: 'Preços da concorrência', tarefa: 'Atacado Polvo - Concorrencia', dias: [1, 4], hora: 8, minuto: 30, comando: 'npm run concorrencia' },
   { id: 'produtos-tray', nome: 'Produtos na Tray', tarefa: 'Atacado Polvo - Produtos Tray', dias: [1], hora: 7, minuto: 30, comando: 'npm run produtos-tray' },
-  { id: 'clientes-parados', nome: 'Clientes parados', tarefa: 'Atacado Polvo - Clientes Parados', dias: [1], hora: 9, minuto: 0, comando: 'npm run clientes-parados' }
+  { id: 'clientes-parados', nome: 'Clientes parados', tarefa: 'Atacado Polvo - Clientes Parados', dias: [1], hora: 9, minuto: 0, comando: 'npm run clientes-parados' },
+  { id: 'vendas', nome: 'Vendas por vendedor', tarefa: 'Atacado Polvo - Vendas', dias: [1, 2, 3, 4, 5, 6], hora: 7, minuto: 45, comando: 'npm run vendas' }
 ];
 
 const HORA = 3600e3;

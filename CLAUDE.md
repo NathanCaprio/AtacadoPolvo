@@ -26,6 +26,7 @@ npm run licitacoes  # busca licitações abertas no RS (PNCP) e avisa no WhatsAp
 npm run concorrencia  # preços da concorrência; relatório a cada 14 dias no WhatsApp (--relatorio, --sem-aviso)
 npm run produtos-tray # semanal: produtos novos do ERP -> planilha da Tray + vínculo (sem WhatsApp)
 npm run clientes-parados # semanal: clientes fixos que pararam de comprar -> planilha + aviso no WhatsApp (--sem-aviso)
+npm run vendas    # seg-sáb: vendas por vendedor -> página cifrada; resumo no WhatsApp só na segunda (--aviso, --sem-aviso)
 npm run vigia     # diário 12h: avisa no WhatsApp robô que não rodou, morreu no meio ou falhou (--sem-aviso)
 ```
 Sincronização do site com o ERP **desligada** desde 02/10/2026 (o Empresarius
@@ -54,6 +55,7 @@ semanal de produtos, que faz poucas chamadas). O catálogo vem da Tray.
 | Robô de preços da concorrência (relatório a cada 14 dias no WhatsApp + PDF + página cifrada no GitHub Pages, chave no `#` do link) | `server/concorrencia.js`; pares "nosso x concorrente" em `concorrencia/pares.csv` (a equipe confere no Excel; o robô não casa sozinho); lê Jale (Tray) pelo site; lojas do nosso porte (Tudo Limpo) por pesquisa manual, com colunas "Preço anotado" e "Data da anotação" na planilha; `npm run concorrencia` (`--relatorio`, `--sem-aviso`); Agendador seg/qui 8h30. Ver README "Concorrência" |
 | Robô semanal de produtos ERP → Tray (planilha de importação + vínculo; sem WhatsApp, pedido do usuário) | `server/produtos-tray.js` (lê o ERP com `lerErp` de `server/erp.js`; planilha "Polvo - ERP" em `server/planilha-tray.js`, a mesma da ferramenta manual `tray-tema/ferramentas/planilha-produtos.js`); Agendador seg 7h30. A integração do Empresarius não cria produto na Tray e a API da Tray exige chave de Parcerias: por isso planilha. Ver README "Produtos na Tray" |
 | Robô semanal de clientes parados (fixo = 3+ compras; parado = sem comprar há > 2x o intervalo dele) | `server/clientes-parados.js` (lê `PedidosVendas/List` e `Pessoas/ListClientes`; planilha em `CLIENTES_PARADOS_PASTA` + página cifrada no GitHub Pages com o link no WhatsApp, via `server/pagina-cifrada.js`, a mesma do robô de preços; texto do WhatsApp sem telefone/CNPJ); Agendador seg 9h. Ver README "Clientes parados" |
+| Vendas por vendedor (página para o gestor; "Sem vendedor" = pedido sem vendedor no ERP) | `server/vendas-vendedores.js` (lê `PedidosVendas/List`, campo `vendedoresRazaoSocial`; HTML em `dados/vendas/` + página cifrada `vendas/` via `server/pagina-cifrada.js`); Agendador seg-sáb 7h45. Ver README "Vendas por vendedor" |
 | Vigia dos robôs (rodou? morreu no meio? falhou?) | `server/vigia.js` (horários em `ROBOS`, iguais aos do Agendador); cada robô grava a rodada com `registrarRodada` (`server/rodadas.js`) → tabela `robos_rodadas`. Robô agendado novo entra nos dois. Ver README "Vigia dos robôs" |
 | Rotas/validação/rate limit da API | `server/api.js` |
 | Auditoria do painel (quem fez o quê) | `registrar()` em `server/api.js` → tabela `auditoria` (`server/db.js`); rótulos em `ACAO` (`admin.js`). Ação admin nova que muda/exporta dado deve chamar `registrar()` |
